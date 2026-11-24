@@ -1152,6 +1152,9 @@ class PickHandler:
             return
         panel_view = self.view.panel(self.panel_name)
         if panel_view is None or not panel_view.box.sceneBoundingRect().contains(event.scenePos()):
+    def detach(self):
+        self.view.scene().sigMouseClicked.disconnect(self._clicked)
+
             return
         point = panel_view.box.mapSceneToView(event.scenePos())
         x, y = float(panel_view.tx.inverse(point.x())), float(panel_view.ty.inverse(point.y()))

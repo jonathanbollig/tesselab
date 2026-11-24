@@ -435,7 +435,14 @@ class NodeGroup(QtWidgets.QWidget):
             self._make_interactions(values)
         self._update_cursors(values)
 
+    def _drop_handlers(self):
+        """Disconnect the click handlers (Pick, Toggle) made before: making interactions again must not add a second."""
+        for disconnect in getattr(self, "_handlers", []):
+            disconnect()
+        self._handlers = []
+
     def _make_interactions(self, values):
+        self._drop_handlers()
         outputs = self.result.outputs if self.result else {}
         for interaction in self.cls.interactions:
             for plot_id in interaction.plots:
@@ -463,10 +470,14 @@ class NodeGroup(QtWidgets.QWidget):
                                      interaction.axis)
                     self.interactions.append((interaction, interaction.param, item))
                 elif isinstance(interaction, Pick):
-                    PickHandler(view, interaction.panel, lambda x, y, p=interaction.param: self._pick(p, x, y, True),
-                                lambda x, y, p=interaction.param: self._pick(p, x, y, False))
+                    handler = PickHandler(view, interaction.panel,
+                                          lambda x, y, i=interaction: self._pick(i.param, x, y, True, view, i.panel),
+                                          lambda x, y, i=interaction: self._pick(i.param, x, y, False, view, i.panel))
+                    self._handlers.append(handler.detach)
                 elif isinstance(interaction, Toggle):
-                    view.point_clicked.connect(lambda panel, key, i=interaction: self._toggle(i, panel, key))
+                    slot = lambda panel, key, i=interaction: self._toggle(i, panel, key)  # noqa: E731
+                    view.point_clicked.connect(slot)
+                    self._handlers.append(lambda view=view, slot=slot: view.point_clicked.disconnect(slot))
 
     def _cursor_moved(self, interaction, value, final):
         self.card.set_param(self.name, interaction.param, value, final,
@@ -491,15 +502,30 @@ class NodeGroup(QtWidgets.QWidget):
         self.card.set_param(self.name, interaction.param,
                             [k for k in current if k != key] if key in current else sorted(current + [key]))
 
-    def _pick(self, param, x, y, add):
+    def _pick(self, param, x, y, add, view=None, panel=None):
         current = self.card.param_value(self.name, param) or []
         points = [list(p) for p in current]
         if add:
             points.append([x, y])
         elif points:
-            distances = [abs(px - x) + abs(py - y) for px, py in points]
+            distances = self._pick_distances(points, x, y, view, panel)
             del points[int(np.argmin(distances))]
         self.card.set_param(self.name, param, points)
+
+
+    @staticmethod
+    def _pick_distances(points, x, y, view, panel):
+        """Distances from (x, y) to the points as seen on the plot: in the shown units, as a fraction of the visible
+        range (stored units differ by many orders of magnitude, e.g. metres and seconds)."""
+        panel_view = view.panel(panel) if view is not None else None
+        if panel_view is None:
+            return [abs(px - x) + abs(py - y) for px, py in points]
+        (x0, x1), (y0, y1) = panel_view.box.viewRange()
+        sx, sy = (x1 - x0) or 1.0, (y1 - y0) or 1.0
+        shown = lambda t, v: float(t.forward(np.asarray([v], dtype=float))[0])  # noqa: E731
+        cx, cy = shown(panel_view.tx, x), shown(panel_view.ty, y)
+        return [np.nan_to_num(abs(shown(panel_view.tx, px) - cx) / sx + abs(shown(panel_view.ty, py) - cy) / sy,
+                              nan=np.inf) for px, py in points]
 
 
 class AnalysisCard(QtWidgets.QFrame):
