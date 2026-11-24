@@ -441,12 +441,13 @@ class Engine:
                     continue
                 if source.output not in upstream.outputs:
                     if not signature.optional:  # an optional input stays empty, e.g. from a reader without a file
-                        blocked.append(f"{input_name}: {source.instance} has no output {source.output!r}.")
+                        (missing if view else blocked).append(
+                            f"{input_name}: {source.instance} has no output {source.output!r}.")
                     continue
                 try:
                     datasets.append(self.bound(signature, upstream.outputs[source.output], source.bind))
                 except ValueError as error:
-                    blocked.append(f"{input_name}: {error}")
+                    (missing if view else blocked).append(f"{input_name}: {error}")
             if datasets:
                 inputs[input_name] = datasets if signature.many else datasets[0]
         if view:
