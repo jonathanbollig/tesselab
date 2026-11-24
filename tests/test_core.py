@@ -493,3 +493,19 @@ def test_cli_help_and_version(capsys):
     assert "tesselab check" in capsys.readouterr().out
     assert main(["--no-such-option"]) == 2
     assert "unknown option" in capsys.readouterr().err
+
+
+def test_only_placeholders_make_a_template_value_the_samples():
+    from tesselab.graph import own_from_template
+    template = {"nodes": {"a": {"params": {"file": "data/{name}.csv", "steps": [{"kind": "background"}],
+                                           "lam": {"var": "lam"}, "plain": 3}}}}
+    assert own_from_template(template) == {"a": ["file"]}
+
+
+def test_link_warnings_go_into_a_copy_of_a_shared_result():
+    from tesselab.engine import NodeResult, with_link_warnings
+    result = NodeResult("fp")
+    warning = {"level": "warning", "message": "changed", "code": "link-changed"}
+    shown = with_link_warnings(result, [warning])
+    assert shown is not result and shown.diagnostics == [warning] and result.diagnostics == []
+    assert with_link_warnings(result, []) is result
