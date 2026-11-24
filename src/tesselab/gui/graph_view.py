@@ -1799,7 +1799,11 @@ class GraphDialog(QtWidgets.QDialog):
 
         def change():
             analysis.set_input(*lifted, None)
-            analysis.set_input(node, input_name, source)
+            try:
+                analysis.set_input(node, input_name, source)
+            except CycleError:  # the lifted wire stays where it was
+                analysis.set_input(*lifted, old)
+                raise
         try:
             self.card.edit(change)
         except CycleError as error:
@@ -2208,14 +2212,14 @@ class GraphDialog(QtWidgets.QDialog):
             if new in analysis.vars or not new.replace("_", "a").isalnum() or new[0].isdigit():
                 self.show_message(f"{new!r} is taken or not a name (letters, digits and _).")
                 return
-
-            def change():
-                analysis.vars[new] = analysis.vars.pop(var)
-                for entry in analysis.nodes.values():
             if self.card.engine.sharing(analysis):  # their sample values would stay under the old name and be lost
                 self.show_message("Other open analyses use this graph file: close them first, or use a separate copy "
                                   "of the graph. A renamed variable would lose their values.")
                 return
+
+            def change():
+                analysis.vars[new] = analysis.vars.pop(var)
+                for entry in analysis.nodes.values():
                     for key, value in entry.get("params", {}).items():
                         if value == {"var": var}:
                             entry["params"][key] = {"var": new}
