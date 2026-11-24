@@ -1795,6 +1795,8 @@ class GraphDialog(QtWidgets.QDialog):
             self.card.set_input(node, input_name, source)
             return
 
+        old = analysis.nodes[lifted[0]]["inputs"].get(lifted[1])
+
         def change():
             analysis.set_input(*lifted, None)
             analysis.set_input(node, input_name, source)
