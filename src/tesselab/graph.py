@@ -29,6 +29,7 @@ stays bound in every analysis.
 import copy
 import json
 import os
+import re
 
 FORMAT = 1
 GRID = 20
@@ -153,12 +154,23 @@ def split(doc, base=None) -> tuple[dict, dict]:
     return normal(graph), sample
 
 
+def _has_placeholder(value) -> bool:
+    """Whether a string inside the value is or holds a {placeholder} (not any dict: {"var": ...}, steps)."""
+    if isinstance(value, str):
+        return re.search(r"\{[A-Za-z_][A-Za-z0-9_]*\}", value) is not None
+    if isinstance(value, dict):
+        return any(_has_placeholder(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_placeholder(v) for v in value)
+    return False
+
+
 def own_from_template(template) -> dict:
     """{node: [parameters]} whose value in a template is filled in from the data (a {placeholder}): the sample's."""
     own = {}
     for name, entry in template.get("nodes", {}).items():
         for key, value in entry.get("params", {}).items():
-            if "{" in json.dumps(value):
+            if _has_placeholder(value):
                 own.setdefault(name, []).append(key)
     return own
 
