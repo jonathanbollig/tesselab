@@ -46,8 +46,7 @@ def window(qapp, project, monkeypatch):
     import tesselab.gui.card as card_module
     monkeypatch.setattr(window_module, "message_box", lambda *args, **kwargs: 1)
     monkeypatch.setattr(card_module, "message_box", lambda *args, **kwargs: 0)
-    w = Window(project.root)
-    w.runner.inline = True
+    w = Window(project.root, inline=True)
     w.resize(1300, 900)
     w.show()
     qapp.processEvents()
@@ -428,8 +427,7 @@ def test_tab_strip_widths(qapp, project, monkeypatch):
     write_json(session, {"tesselab_session": 1, "tabs": [{"name": None, "analyses": [os.path.relpath(path, os.path.dirname(session))],
                                                          "linked": []}], "current": 0})
     for start in (project.root, session):
-        w = window_module.Window(start)
-        w.runner.inline = True
+        w = window_module.Window(start, inline=True)
         w.resize(1000, 500)
         w.show()
         settle(qapp)

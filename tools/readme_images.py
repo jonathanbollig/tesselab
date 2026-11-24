@@ -95,8 +95,7 @@ if __name__ == "__main__":
     project, paths = make_project(os.path.join(work, "demo"))
     app = QtWidgets.QApplication([])
     theme.apply(app, "light")
-    window = Window(project.root, [EXAMPLES])
-    window.runner.inline = True
+    window = Window(project.root, [EXAMPLES], inline=True)
     window.resize(1240, 800)
     window.show()
 

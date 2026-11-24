@@ -82,8 +82,7 @@ def test_ta_crosshair_and_pick_in_the_window(ta, qapp_ta):
     from tesselab.gui.window import Window
     engine, analysis = ta
     analysis.save()
-    window = Window(engine.project.root, [EXAMPLES])
-    window.runner.inline = True
+    window = Window(engine.project.root, [EXAMPLES], inline=True)
     window.resize(1400, 1000)
     window.show()
     card = window.open_analysis(analysis.path)

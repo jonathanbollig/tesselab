@@ -118,8 +118,7 @@ def test_the_view_in_the_window(uv_project):
     analysis = new_analysis(registry, uv_project, "kufner.uv-photochemistry/quantum-yield",
                             os.path.join(uv_project.root, "uridine"))
     analysis.save()
-    window = Window(uv_project.root, [EXAMPLES])
-    window.runner.inline = True
+    window = Window(uv_project.root, [EXAMPLES], inline=True)
     window.resize(1400, 900)
     window.show()
     card = window.open_analysis(analysis.path)

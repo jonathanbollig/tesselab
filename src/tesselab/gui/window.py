@@ -270,7 +270,7 @@ def _detach(ref):
 
 
 class Window(QtWidgets.QMainWindow):
-    def __init__(self, path=None, extra_modules=()):
+    def __init__(self, path=None, extra_modules=(), inline=False):
         super().__init__()
         self._active_card = None
         self.settings = QtCore.QSettings("tesselab", "tesselab")
@@ -279,7 +279,7 @@ class Window(QtWidgets.QMainWindow):
         self.project = None
         self.registry = Registry(None, extra=self.extra_modules)
         self.engine = Engine(self.registry)
-        self.runner = Runner(self.engine)
+        self.runner = Runner(self.engine, inline=inline)  # inline: no worker processes (tests, tools)
         self.runner.updated.connect(self._results_arrived)
         self.shared = {}  # id(analysis) -> Shared: an analysis open in several tabs has one undo history
         self.setWindowTitle("Tesselab")
