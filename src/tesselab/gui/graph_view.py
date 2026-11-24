@@ -2212,6 +2212,10 @@ class GraphDialog(QtWidgets.QDialog):
             def change():
                 analysis.vars[new] = analysis.vars.pop(var)
                 for entry in analysis.nodes.values():
+            if self.card.engine.sharing(analysis):  # their sample values would stay under the old name and be lost
+                self.show_message("Other open analyses use this graph file: close them first, or use a separate copy "
+                                  "of the graph. A renamed variable would lose their values.")
+                return
                     for key, value in entry.get("params", {}).items():
                         if value == {"var": var}:
                             entry["params"][key] = {"var": new}
