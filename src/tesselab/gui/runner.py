@@ -147,5 +147,5 @@ class Runner(QtCore.QObject):
         except Exception:
             traceback.print_exc()
         for analysis in waiting:
-            if analysis in self.current or analysis is key.analysis:
+            if analysis in self.current:
                 self._advance(analysis)
