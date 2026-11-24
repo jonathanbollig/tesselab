@@ -20,6 +20,7 @@ cache = "disk", see cache.py). Node runs happen in run_task (worker.py): here di
 processes (the window's runner, gui/runner.py, which uses prepare/finish).
 """
 import collections
+import copy
 import glob
 import hashlib
 import json
@@ -166,6 +167,18 @@ class ResultMemory:
         self._results.clear()
         self._sizes.clear()
         self.nbytes = 0
+
+
+def with_link_warnings(result, warnings):
+    """The result with this analysis's link warnings. The stored result is shared by every analysis with the same
+    fingerprint, so a changed list goes into a copy; an unchanged one keeps the same object (plots and previews
+    compare results by identity)."""
+    diagnostics = [d for d in result.diagnostics if d.get("code") != "link-changed"] + warnings
+    if diagnostics == result.diagnostics:
+        return result
+    other = copy.copy(result)
+    other.diagnostics = diagnostics
+    return other
 
 
 class Engine:
@@ -484,10 +497,8 @@ class Engine:
         results = self.compute_keys([Key(analysis, n) for n in (names or analysis.order())],
                                     {Key(analysis, n) for n in force}, runner)
         out = {key.name: result for key, result in results.items() if key.analysis is analysis}
-        for name, result in out.items():
-            result.diagnostics = [d for d in result.diagnostics if d.get("code") != "link-changed"] + \
-                self.link_warnings(analysis, name, results)
-        return out
+        return {name: with_link_warnings(result, self.link_warnings(analysis, name, results))
+                for name, result in out.items()}
 
     def compute_keys(self, keys, force=(), runner=run_task) -> dict:
         """{Key: NodeResult} of the keys and everything they need, computed here in dependency order."""

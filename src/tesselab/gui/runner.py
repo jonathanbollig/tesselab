@@ -15,7 +15,7 @@ from PySide6 import QtCore
 
 from tesselab import worker
 from tesselab.analysis import AnalysisError
-from tesselab.engine import Key, NodeResult
+from tesselab.engine import Key, NodeResult, with_link_warnings
 
 
 class Runner(QtCore.QObject):
@@ -120,9 +120,8 @@ class Runner(QtCore.QObject):
             running.add(key)
             submitted.append((fingerprint, future))
         own = {key.name: result for key, result in results.items() if key.analysis is analysis}
-        for name, result in own.items():
-            result.diagnostics = [d for d in result.diagnostics if d.get("code") != "link-changed"] + \
-                engine.link_warnings(analysis, name, results)
+        own = {name: with_link_warnings(result, engine.link_warnings(analysis, name, results))
+               for name, result in own.items()}
         self.current[analysis] = own
         self.running[analysis] = {key.name for key in running if key.analysis is analysis}
         self.updated.emit(analysis)
