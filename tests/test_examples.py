@@ -101,6 +101,7 @@ def test_ta_crosshair_and_pick_in_the_window(ta, qapp_ta):
         qapp_ta.processEvents()
     assert card.engine.resolve_params(card.analysis, "corrections")[0]["chirp_onsets"] == [[1e-13, 500e-9]]
     card.undo()
+    assert not card.analysis.vars["chirp_onsets"]
     # a theme switch makes the interactions again: the click handlers of the first time are disconnected, not doubled
     # (disconnecting a handler twice raises)
     map_group = card.groups["map"]
@@ -109,7 +110,6 @@ def test_ta_crosshair_and_pick_in_the_window(ta, qapp_ta):
     window.set_theme("dark")
     window.set_theme("light")
     assert len(map_group._handlers) == before
-    assert not card.analysis.vars["chirp_onsets"]
     for c in list(window.cards()):  # nothing to save: closing asks no question (a real dialog would block here)
         c.saved_content = c.analysis.state()
         if c.analysis.graph is not None:

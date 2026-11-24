@@ -1152,14 +1152,14 @@ class PickHandler:
         self.view, self.panel_name, self.on_add, self.on_remove = view, panel, on_add, on_remove
         view.scene().sigMouseClicked.connect(self._clicked)
 
+    def detach(self):
+        self.view.scene().sigMouseClicked.disconnect(self._clicked)
+
     def _clicked(self, event):
         if not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             return
         panel_view = self.view.panel(self.panel_name)
         if panel_view is None or not panel_view.box.sceneBoundingRect().contains(event.scenePos()):
-    def detach(self):
-        self.view.scene().sigMouseClicked.disconnect(self._clicked)
-
             return
         point = panel_view.box.mapSceneToView(event.scenePos())
         x, y = float(panel_view.tx.inverse(point.x())), float(panel_view.ty.inverse(point.y()))
