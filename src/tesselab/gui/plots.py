@@ -481,9 +481,9 @@ class PanelView:
             if len(items) == 2:
                 kwargs = {}
                 if mark.error_y is not None:
-                    kwargs.update(top=ty.forward(mark.y + mark.error_y) - y, bottom=y - ty.forward(mark.y - mark.error_y))
+                    kwargs.update(**_bars(ty, mark.y, mark.error_y, "top", "bottom"))
                 if mark.error_x is not None:
-                    kwargs.update(left=x - tx.forward(mark.x - mark.error_x), right=tx.forward(mark.x + mark.error_x) - x)
+                    kwargs.update(**_bars(tx, mark.x, mark.error_x, "right", "left"))
                 items[0].setData(x=x, y=y, **kwargs)
             scatter.setData(x, y, data=mark.labels or [mark.name or ""] * len(x))
             if mark.keys is not None:
@@ -540,11 +540,9 @@ class PanelView:
             if mark.error_y is not None or mark.error_x is not None:
                 kwargs = {}
                 if mark.error_y is not None:
-                    top, bottom = ty.forward(mark.y + mark.error_y) - y, y - ty.forward(mark.y - mark.error_y)
-                    kwargs.update(top=top, bottom=bottom)
+                    kwargs.update(**_bars(ty, mark.y, mark.error_y, "top", "bottom"))
                 if mark.error_x is not None:
-                    r, l = tx.forward(mark.x + mark.error_x) - x, x - tx.forward(mark.x - mark.error_x)
-                    kwargs.update(left=l, right=r)
+                    kwargs.update(**_bars(tx, mark.x, mark.error_x, "right", "left"))
                 self.add(pg.ErrorBarItem(x=x, y=y, pen=_pen(color, style.width or 1), beam=0, **kwargs), right)
             labels = mark.labels or [mark.name or ""] * len(x)
             scatter = pg.ScatterPlotItem(x, y, symbol=style.symbol or "o",
@@ -1138,6 +1136,13 @@ class RangeItem:
         self.value = sorted([float(t.inverse(low)), float(t.inverse(high))])
         self.on_change(self.value, True)
         self.view.drag_finished()
+
+
+def _bars(transform, v, err, upper, lower) -> dict:
+    """Error bar lengths in display units. A decreasing transform (cm-1, eV) swaps the ends: the lengths stay >= 0."""
+    a, b = transform.forward(v - err), transform.forward(v + err)
+    shown = transform.forward(v)
+    return {upper: np.maximum(a, b) - shown, lower: shown - np.minimum(a, b)}
 
 
 class PickHandler:

@@ -98,10 +98,12 @@ def _draw_mark(fig, ax, mark, xaxis, yaxis, index):
         color = _color(style.color, index)
         yerr = None
         if mark.error_y is not None:
-            yerr = [y - _values(yaxis, mark.y - mark.error_y), _values(yaxis, mark.y + mark.error_y) - y]
+            a, b = _values(yaxis, mark.y - mark.error_y), _values(yaxis, mark.y + mark.error_y)
+            yerr = [y - np.minimum(a, b), np.maximum(a, b) - y]  # a decreasing unit (cm-1, eV) swaps the ends
         xerr = None
         if mark.error_x is not None:
-            xerr = [x - _values(xaxis, mark.x - mark.error_x), _values(xaxis, mark.x + mark.error_x) - x]
+            a, b = _values(xaxis, mark.x - mark.error_x), _values(xaxis, mark.x + mark.error_x)
+            xerr = [x - np.minimum(a, b), np.maximum(a, b) - x]
         ax.errorbar(x, y, yerr=yerr, xerr=xerr, fmt=MARKERS.get(style.symbol, "o"), color=color,
                     markersize=(style.size or 7) * 0.45, elinewidth=0.6, capsize=0, alpha=style.alpha,
                     label=mark.name)
