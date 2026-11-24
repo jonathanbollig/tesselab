@@ -66,6 +66,18 @@ def test_chirp_correction_improves_the_fit(ta):
         0.6e-12 * ((results["corrections"].outputs["data"].wavelength.values * 1e9 - 450) / 250) ** 2, abs=2e-14)
 
 
+def test_an_older_schema_is_migrated(ta):
+    engine, analysis = ta
+    onsets = [[1e-13, 500e-9]]
+    entry = analysis.nodes["corrections"]
+    entry["schema"] = 1
+    entry["params"] = {"steps": [{"kind": "chirp", "onsets": onsets}]}
+    values, problems = engine.resolve_params(analysis, "corrections")
+    assert not problems
+    assert values["chirp_onsets"] == onsets
+    assert "onsets" not in values["steps"][0]
+
+
 def test_ta_crosshair_and_pick_in_the_window(ta, qapp_ta):
     from tesselab.gui.window import Window
     engine, analysis = ta

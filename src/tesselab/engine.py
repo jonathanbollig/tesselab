@@ -246,7 +246,7 @@ class Engine:
         schema = entry.get("schema", cls.schema)
         if schema < cls.schema:
             try:
-                saved = cls.migrate(saved, schema)
+                saved = cls().migrate(saved, schema)
             except Exception as error:
                 problems.append(f"Parameters could not be migrated from schema {schema}: {error}")
         elif schema > cls.schema:
