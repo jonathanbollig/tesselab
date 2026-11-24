@@ -94,7 +94,7 @@ Under "New data" in the explorer, double-click `data/ta_run`: the template makes
 `--modules <folder>` (before the command) adds a folder of modules. Tesselab also finds modules in the project (`tesselab/modules/`, it asks before running them), in your user folder (`~/.local/share/tesselab/modules/` on Linux), among its own, in installed packages, and in folders named in `TESSELAB_MODULE_PATH`.
 ## Status
 - **Works:** the window with tabs, cards, undo and redo, saving, linked cards, PDF and JSON export; the graph window; shared graph files; the three kinds of node; the four modules above; the command line.
-- **Missing or rough:** plot settings (colormap, which spectra are shown) and plots in a window of their own; connecting several sources to one input in the window; the look has been checked on one Linux desktop only. Windows and macOS are prepared but untested.
+- **Missing or rough:** plot settings (colormap, which spectra are shown); connecting several sources to one input in the window; the look has been checked on one Linux desktop only. Windows and macOS are prepared but untested.
 - **Not frozen:** the module protocol (`api = 1`) is frozen only once a third module, written from AGENTS.md alone, works; so far there are two examples. Until then anything may change.
 ## Documentation and tests
 - [AGENTS.md](https://github.com/jonathanbollig/tesselab/blob/main/src/tesselab/AGENTS.md): the module protocol, for people and LLMs; copied into every new module.

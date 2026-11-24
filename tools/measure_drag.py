@@ -28,7 +28,7 @@ if __name__ == "__main__":  # spawned workers import this file again
     from tesselab.gui import theme
     from tesselab.gui.window import Window
 
-    session, node = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "phi0")
+    session, node = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "view")
     app = QtWidgets.QApplication([])
     theme.apply(app, "light")
     examples = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
