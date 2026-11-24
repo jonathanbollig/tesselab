@@ -587,7 +587,7 @@ class Window(QtWidgets.QMainWindow):
         if self.project is not None and not self.close_all_tabs():
             return
         project = projects.Project(root)
-        trusted = True
+        trusted = False  # modules that appear later (a sync, a git pull) are not run unasked: reopen to be asked
         if projects.has_own_modules(root):
             state = projects.trust_state(root)
             if state is None:
