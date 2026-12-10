@@ -772,6 +772,9 @@ class PlotView(pg.GraphicsLayoutWidget):
     def _build(self, spec):
         for panel_view in self.panels.values():
             panel_view.clear()
+            right = panel_view.right_box  # (not in the layout: ci.clear() leaves it in the scene)
+            if right is not None and right.scene() is not None:
+                right.scene().removeItem(right)
         self.ci.clear()
         self.panels = {}
         for name, (row, column, row_span, column_span) in spec.cells().items():
@@ -1022,7 +1025,8 @@ class CursorItem:
             painter.drawLine(QtCore.QPointF(area.left(), pixel), QtCore.QPointF(area.right(), pixel))
         if self.label:
             try:
-                text = self.label.format(value=self.position)
+                panel_view = self.view.panel(self.panel_name)  # the number as the axis shows it (log: not log10)
+                text = self.label.format(value=float(self._transform(panel_view).inverse_display(self.position)))
             except (KeyError, IndexError, ValueError):
                 text = self.label
             metrics = painter.fontMetrics()
@@ -1064,7 +1068,8 @@ class CursorItem:
         value = float(self._transform(self.view.panel(self.panel_name)).inverse(position))
         if self.snap is not None and len(self.snap):
             snap = np.asarray(self.snap, dtype=float)
-            value = float(snap[np.nanargmin(np.abs(snap - value))])
+            if np.isfinite(snap).any():  # (all NaN: nothing to snap to)
+                value = float(snap[np.nanargmin(np.abs(snap - value))])
         return value
 
     def _apply(self):
@@ -1105,9 +1110,9 @@ class RangeItem:
         self.redraw()
 
     def redraw(self):
-        if self.region is None:
-            return
         panel_view = self.view.panel(self.panel_name)
+        if self.region is None or panel_view is None:
+            return
         t = panel_view.tx if self.axis == "x" else panel_view.ty
         self.region.setVisible(self.value is not None)
         if self.value is not None:
@@ -1131,6 +1136,8 @@ class RangeItem:
 
     def _finished(self):
         panel_view = self.view.panel(self.panel_name)
+        if panel_view is None:
+            return
         t = panel_view.tx if self.axis == "x" else panel_view.ty
         low, high = self.region.getRegion()
         self.value = sorted([float(t.inverse(low)), float(t.inverse(high))])
