@@ -1,6 +1,6 @@
 """
 The screenshots of the README (docs/images/: window_annotated, window_ta_dark, graph_uv_light, graph_ta_dark),
-rendered offscreen from the samples that ship with the examples, so that they show nothing but those and can be
+rendered offscreen from the samples that ship with the modules, so that they show nothing but those and can be
 made again whenever the window changes:
 
     python tools/readme_images.py [output folder, default docs/images] [scale, default 1.25]
@@ -23,6 +23,7 @@ for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):  # settings, 
     os.environ[var] = tempfile.mkdtemp(prefix="tesselab-readme-")
 
 EXAMPLES = os.path.join(REPO, "examples", "modules")
+BUILTIN = os.path.join(REPO, "src", "tesselab", "builtin_modules")
 
 
 PROCEDURES = ["kufner.uv-photochemistry/quantum-yield", "org.tesselab.transient-absorption/global-analysis"]
@@ -34,7 +35,7 @@ def make_folder(root):
     from tesselab.procedures import new_analysis
 
     os.makedirs(os.path.join(root, "data"))
-    shutil.copytree(os.path.join(EXAMPLES, "uv_photochemistry", "sample", "uridine"),
+    shutil.copytree(os.path.join(BUILTIN, "uv_photochemistry", "sample", "uridine"),
                     os.path.join(root, "data", "uridine"))
     shutil.copytree(os.path.join(EXAMPLES, "transient_absorption", "sample", "ta_run"),
                     os.path.join(root, "data", "ta_run"))

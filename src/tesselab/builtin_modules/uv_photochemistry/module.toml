@@ -56,7 +56,7 @@ class = "nodes.py:QuantumYieldView"
 
 [[procedures]]
 id = "quantum-yield"
-name = "UV quantum yield"
+name = "kufner quantum yield"
 file = "procedures/quantum_yield.json"
 help = "Spectra, power meter, irradiation steps and quantum yield of one irradiation experiment. An existing analysis_params.json in the folder is taken over."
 recognize = { any = ["powers", "data/*.csv"] }

@@ -1,4 +1,4 @@
-"""The example modules: they pass tesselab check, and the TA module recovers the synthetic sample's lifetimes."""
+"""The example and built-in modules: they pass tesselab check, and the TA module recovers the synthetic sample's lifetimes."""
 import os
 import shutil
 
@@ -12,6 +12,8 @@ from tesselab.procedures import new_analysis
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
 TA = os.path.join(EXAMPLES, "transient_absorption")
+BUILTIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "tesselab", "builtin_modules")
+MODULES = {"transient_absorption": EXAMPLES, "uv_photochemistry": BUILTIN}
 
 
 def test_new_module_passes_check(tmp_path):
@@ -23,9 +25,9 @@ def test_new_module_passes_check(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["transient_absorption", "uv_photochemistry"])
-def test_example_modules_pass_check(name, tmp_path):
+def test_modules_with_a_sample_pass_check(name, tmp_path):
     folder = tmp_path / name
-    shutil.copytree(os.path.join(EXAMPLES, name), folder, ignore=shutil.ignore_patterns("check", "__pycache__"))
+    shutil.copytree(os.path.join(MODULES[name], name), folder, ignore=shutil.ignore_patterns("check", "__pycache__"))
     report = check_module(str(folder), pictures=False)
     assert report.passed, report.text()
 

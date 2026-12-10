@@ -132,6 +132,7 @@ def test_plotspec_validates_and_exports():
 def test_builtin_modules_are_found():
     registry = Registry(user=False, entry_points=False)
     assert "org.tesselab.table" in registry.modules
+    assert registry.procedures()["kufner.uv-photochemistry/quantum-yield"].name == "kufner quantum yield"
     assert "org.tesselab.chemometrics/svd" in registry.nodes()
     assert registry.node_class("org.tesselab.chemometrics/svd").name == "SVD"
 

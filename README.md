@@ -3,7 +3,7 @@
 
 > **No license yet.** The terms are still being clarified with my institute. Until a license is added, all rights are reserved: the code is public to read and to try out, not yet to reuse or redistribute.
 
-> **Install.** `pipx install tesselab` (or `uv tool install tesselab`, or `pip install tesselab`), then `tesselab desktop` puts it into the app menu (Linux). This is a pre-release; the examples are not part of the installed package: see "Try it". Straight from GitHub: `pipx install git+https://github.com/jonathanbollig/tesselab.git`.
+> **Install.** `pipx install tesselab` (or `uv tool install tesselab`, or `pip install tesselab`), then `tesselab desktop` puts it into the app menu (Linux). This is a pre-release; the transient absorption example is not part of the installed package: see "Try it". Straight from GitHub: `pipx install git+https://github.com/jonathanbollig/tesselab.git`.
 
 A desktop viewer for scientific data in which every analysis is a small graph of nodes that you can see, rewire and save. You choose a procedure (say, a transient absorption global analysis), open a folder of measurements and double-click an experiment: you get its plots and results, and then drag a cursor, change a parameter or rewire a node: only what depends on the change is computed again.
 
@@ -31,7 +31,7 @@ A desktop viewer for scientific data in which every analysis is a small graph of
 | **Link** | Cards of a tab can be linked (the chain button): zoom, cursors and open sections move together, to compare experiments. A node's input can also be linked to an output of another analysis. |
 ## The window
 ![The window with numbered parts](https://raw.githubusercontent.com/jonathanbollig/tesselab/main/docs/images/window_annotated.png)
-*A quantum yield analysis of a UV irradiation experiment (the sample of the UV example module).*
+*A quantum yield analysis of a UV irradiation experiment (the sample of the built-in UV module).*
 1. **Rail**: the menu (☰), fold the explorer, add a folder, recent folders and views, the graph, save, save all.
 2. **Explorer**: per chosen procedure the experiments in your folders; double-click one to open it.
 3. **Tabs**: each holds cards. An analysis can be open in several tabs; they share one state and one undo history.
@@ -53,7 +53,7 @@ You can change the steps here: drag a wire from an output to an input, drop it o
 - **Wires by shape, not by agreement.** An input says "a matrix and its two axes" or "absorbance by wavelength", and any output that fits can be connected, names first. Nodes from different modules combine without knowing each other.
 - **Fast enough to drag.** A viewer is for trying things, so a cursor drag has to feel instant. Every result is stored under a fingerprint of everything it depends on, including the content of its inputs, so only what changed runs again (first picture below).
 - **Many experiments, one procedure.** The steps belong to the procedure; each analysis file next to the data keeps only what belongs to that sample (second picture below).
-- **Checkable modules.** Nodes are pure functions of their inputs and parameters. `tesselab check` runs a module on its sample data, tests every output and renders every plot to a picture to look at. The UV example reproduces the numbers of the author's earlier program bit for bit.
+- **Checkable modules.** Nodes are pure functions of their inputs and parameters. `tesselab check` runs a module on its sample data, tests every output and renders every plot to a picture to look at. The UV module reproduces the numbers of the author's earlier program bit for bit.
 - **Written by people or by an LLM.** One protocol file, [AGENTS.md](https://github.com/jonathanbollig/tesselab/blob/main/src/tesselab/AGENTS.md), is enough to write a module; `tesselab new module` starts from one that already passes the check.
 - **Follows your files.** The window follows changes on disk (Modules → Follow changes on disk, on unless you switch it off): when a file an open analysis reads changes (a measurement still being written, a corrected CSV), that analysis is computed again; when a module's code changes (you or an LLM edit it), the module is reloaded and its nodes run again. Only what a change concerns runs again, and the status bar says what happened. Without it, Modules → Reload modules (Ctrl+Shift+R) does the same by hand.
 
@@ -66,12 +66,12 @@ You can change the steps here: drag a wire from an output to an input, drop it o
 | `table` (built in) | A CSV table of series. |
 | `chemometrics` (built in) | SVD and MCR-ALS of any matrix. |
 | `transient_absorption` (example) | Pump-probe ΔA matrices: corrections (background, chirp, time zero), a map with spectrum and kinetic at a crosshair, a global fit with exponentials. Comes with a synthetic sample. |
-| `uv_photochemistry` (example) | Quantum yields of stepwise UV irradiation from UV-Vis spectra and power meter traces. It carries a copy of the five files it needs from the author's own analysis package `kufner_uv_analysis` (private), so it runs on its own; the author checks its numbers against the original, bit for bit. Comes with the sample of one experiment. |
+| `uv_photochemistry` (built in) | Quantum yields of stepwise UV irradiation from UV-Vis spectra and power meter traces. It carries a copy of the five files it needs from the author's own analysis package `kufner_uv_analysis` (private), so it runs on its own; the author checks its numbers against the original, bit for bit. Its procedure is "kufner quantum yield". Comes with the sample of one experiment. |
 
 ![The graph of the transient absorption analysis](https://raw.githubusercontent.com/jonathanbollig/tesselab/main/docs/images/graph_ta_dark.png)
 *The graph of the transient absorption analysis: a reader, corrections, a global fit and an SVD, and four views. Three variables tie nodes together: the wavelength (explorer and fit view), the chirp onsets (corrections and map) and the fit range (fit and fit view).*
 ## Try it
-Python 3.11 or newer. The examples and their sample data are in this repository, so start from a clone:
+Python 3.11 or newer. The transient absorption example and its sample data are in this repository, so start from a clone:
 ```
 git clone https://github.com/jonathanbollig/tesselab.git
 cd tesselab
@@ -95,11 +95,11 @@ In the popup choose "TA global analysis". The explorer lists `ta_run` under it; 
 ## Status
 - **Works:** the window with tabs, cards, undo and redo, saving, linked cards, PDF and JSON export; the graph window; procedures, your own ones too; saved views; the three kinds of node; the four modules above; the command line.
 - **Missing or rough:** plot settings (colormap, which spectra are shown); connecting several sources to one input in the window; the look has been checked on one Linux desktop only. Windows and macOS are prepared but untested.
-- **Not frozen:** the module protocol (`api = 1`) is frozen only once a third module, written from AGENTS.md alone, works; so far there are two examples. Until then anything may change.
+- **Not frozen:** the module protocol (`api = 1`) is frozen only once a third module, written from AGENTS.md alone, works; so far there are two (UV and TA). Until then anything may change.
 ## Documentation and tests
 - [AGENTS.md](https://github.com/jonathanbollig/tesselab/blob/main/src/tesselab/AGENTS.md): the module protocol, for people and LLMs; copied into every new module.
 - [CLAUDE.md](https://github.com/jonathanbollig/tesselab/blob/main/CLAUDE.md): how the code is organized, the decisions and their reasons, how to work on it.
-- `uv run pytest` (or `pytest` in an environment with Tesselab and pytest) runs the tests: the core, the window (offscreen) and the examples. It takes several minutes; the comparison with the original `kufner_uv_analysis` is skipped where that package is not installed.
+- `uv run pytest` (or `pytest` in an environment with Tesselab and pytest) runs the tests: the core, the window (offscreen) and the modules. It takes several minutes; the comparison with the original `kufner_uv_analysis` is skipped where that package is not installed.
 - `docs/images/` holds the pictures of this page; `tools/readme_images.py` and `tools/readme_diagrams.py` make them again.
 ## License
 None yet, see the note at the top.
