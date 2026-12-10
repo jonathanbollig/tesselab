@@ -509,3 +509,20 @@ def test_link_warnings_go_into_a_copy_of_a_shared_result():
     shown = with_link_warnings(result, [warning])
     assert shown is not result and shown.diagnostics == [warning] and result.diagnostics == []
     assert with_link_warnings(result, []) is result
+
+
+def test_a_module_saved_half_way_is_stale_not_an_error(tmp_path):
+    """A syntax error of the next version of a module (an editor saving in steps) is not kept as the result of the
+    version the task was made for."""
+    from tesselab import worker
+    from tesselab.scaffold import new_module
+    folder = new_module(str(tmp_path / "curve"))
+    registry = Registry(None, extra=[folder], user=False, builtin=False, entry_points=False)
+    engine = Engine(registry)
+    analysis = Analysis()
+    analysis.add("my.curve/read", "read", params={"file": os.path.join(folder, "sample", "example", "curve.csv")})
+    state, task = engine.prepare(Key(analysis, "read"), {})
+    worker._forget(task)  # (this process may have imported the module for another test)
+    with open(os.path.join(folder, "nodes.py"), "a", encoding="utf-8") as f:
+        f.write("\ndef broken(:\n")
+    assert worker.run_task(task).get("stale")

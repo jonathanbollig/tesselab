@@ -37,7 +37,14 @@ def node_class(task):
         verified = _imported.get(folder) == version
         if folder in _imported and not verified:  # another version of the module's code: import its files again
             _forget(task)
-        cls = load_node_class(folder, task["module_id"], task["class_spec"])
+        try:
+            cls = load_node_class(folder, task["module_id"], task["class_spec"])
+        except Exception:
+            # a module saved half-way (a syntax error of the next version) must not be kept as this version's error
+            if not verified and code_hash(folder) != version:
+                _forget(task)
+                raise ModuleChanged(STALE) from None
+            raise
         if not verified:
             if code_hash(folder) != version:
                 _forget(task)
