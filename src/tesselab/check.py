@@ -23,6 +23,7 @@ import tempfile
 import time
 import traceback
 
+from tesselab import cache
 from tesselab import params as P
 from tesselab.node import KINDS, Crosshair, Cursor, Pick, RangeSelect, Toggle
 
@@ -152,6 +153,8 @@ def check_module(folder, pictures=True) -> Report:
                 start = time.perf_counter()
                 found = detect(targets[0])
                 seconds = time.perf_counter() - start
+                if not found:
+                    report.error(f"template {template.id}: detect() rejects the sample (it should accept it)")
                 (report.ok if seconds < 0.05 else report.warn)(
                     f"template {template.id}: detect() {'accepts' if found else 'rejects'} the sample in "
                     f"{seconds * 1000:.0f} ms" + ("" if seconds < 0.05 else " (more than 50 ms: the explorer runs it "
@@ -212,7 +215,8 @@ def _check_declarations(report, full_id, cls):
                 report.error(f"node {name}: the {interaction.kind} on {interaction.params[0]!r} names the plot "
                              f"{plot!r}, which this node does not have")
     report.ok(f"node {name}: {len(cls.params)} parameters, {len(cls.plots)} plots, {len(cls.interactions)} "
-              f"interactions declared correctly" if not any(level == "error" and name in m for level, m in
+              f"interactions declared correctly" if not any(level == "error" and m.startswith(f"node {name}:")
+                                                           for level, m in
                                                            report.entries) else f"node {name}: declarations checked")
 
 
@@ -235,6 +239,7 @@ def _check_template(report, registry, project, template, target, out, number, pi
         report.ok(f"template {template.id}: the analysis file round-trips")
     force = [n for n, e in analysis.nodes.items() if registry.node_class(e["node"]).run_on == "button"]
     first = Engine(registry, project).compute(analysis, force=force)
+    cache.clear(project.root)  # the second run computes too (a node with cache="disk" would read the first's result)
     second = Engine(registry, project).compute(analysis, force=force)
     for name in analysis.order():
         result, again = first[name], second[name]
