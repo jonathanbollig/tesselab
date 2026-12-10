@@ -561,3 +561,23 @@ def test_cli_init_help_makes_no_folder(tmp_path, monkeypatch, capsys):
         main(["init", "--help"])
     assert not (tmp_path / "--help").exists()
     assert main(["--modules"]) == 2
+
+
+@pytest.mark.skipif(not __import__("sys").platform.startswith("linux"), reason="the app menu entry is Linux only so far")
+def test_cli_desktop_writes_and_removes_the_menu_entry(capsys):
+    """tesselab desktop writes the entry and its icon under XDG_DATA_HOME (a temporary folder here); the entry starts
+    this environment's Tesselab by an absolute path; --remove takes both away."""
+    import sys
+    from pathlib import Path
+    from tesselab import desktop
+    from tesselab.cli import main
+    assert main(["desktop"]) == 0
+    entry, icon = desktop.entry_path(), desktop.icon_path()
+    assert str(entry).startswith(os.environ["XDG_DATA_HOME"])
+    assert icon.read_bytes() == desktop.ICON.read_bytes()
+    lines = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
+    assert lines["Icon"] == "tesselab" and lines["Exec"].endswith(" %f")
+    assert Path(lines["TryExec"]).is_absolute() and Path(lines["TryExec"]).parent == Path(sys.executable).parent
+    assert desktop.quote("/a b/$x\\y") == '"/a b/\\\\$x\\\\\\\\y"'  # quoted, $ and \ escaped, then \ doubled
+    assert main(["desktop", "--remove"]) == 0
+    assert not entry.exists() and not icon.exists()

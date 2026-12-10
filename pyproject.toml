@@ -52,7 +52,7 @@ version = { attr = "tesselab.__version__" }  # the one place to change at a rele
 where = ["src"]
 
 [tool.setuptools.package-data]
-tesselab = ["builtin_modules/**/*", "AGENTS.md"]
+tesselab = ["builtin_modules/**/*", "AGENTS.md", "icon.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Tesselab</title>
+  <rect x="22" y="22" width="64" height="64" rx="12" fill="#1f77b4"/>
+  <rect x="94" y="22" width="64" height="64" rx="12" fill="#5aa9e6"/>
+  <rect x="166" y="22" width="64" height="64" rx="12" fill="#a9cdee"/>
+  <rect x="22" y="94" width="64" height="64" rx="12" fill="#a9cdee"/>
+  <rect x="94" y="94" width="64" height="64" rx="12" fill="#d9d8d0"/>
+  <rect x="166" y="94" width="64" height="64" rx="12" fill="#1f77b4"/>
+  <rect x="22" y="166" width="64" height="64" rx="12" fill="#1f77b4"/>
+  <rect x="94" y="166" width="64" height="64" rx="12" fill="#5aa9e6"/>
+  <rect x="166" y="166" width="64" height="64" rx="12" fill="#a9cdee"/>
+</svg>

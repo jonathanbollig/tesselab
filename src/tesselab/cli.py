@@ -7,6 +7,7 @@ The command line:
     tesselab export <analysis.json> [-o out.pdf]   PDF + JSON of an analysis, without a window
     tesselab init <folder>                make a folder a project
     tesselab modules                      list the modules Tesselab finds
+    tesselab desktop [--remove]           an entry in the app menu (Linux), see desktop.py
     tesselab --help | --version
 
 --modules <folder> (repeatable, before the command) adds folders to look for modules in.
@@ -99,6 +100,11 @@ def main(argv=None):
         for folder in registry.untrusted:
             print(f"(project not trusted, not used) {folder}")
         return 0
+    if command == "desktop":
+        parser = argparse.ArgumentParser(prog="tesselab desktop", description="An entry in the app menu (Linux).")
+        parser.add_argument("--remove", action="store_true", help="remove the entry and its icon again")
+        from tesselab import desktop
+        return desktop.main(parser.parse_args(argv[1:]))
     from tesselab.gui.app import run
     return run(command, extra)
 

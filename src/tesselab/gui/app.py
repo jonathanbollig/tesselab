@@ -6,7 +6,7 @@ import signal
 import sys
 import time
 
-from tesselab import worker
+from tesselab import desktop, worker
 
 
 def run(path=None, extra_modules=()) -> int:
@@ -20,6 +20,7 @@ def run(path=None, extra_modules=()) -> int:
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
     app.setApplicationName("Tesselab")
     app.setOrganizationName("tesselab")
+    app.setDesktopFileName(desktop.APP_ID)  # the window belongs to the app menu's entry (tesselab desktop)
     settings = QtCore.QSettings("tesselab", "tesselab")
     theme.apply(app, settings.value("theme", "light"))
     app.setWindowIcon(theme.app_icon())

@@ -405,19 +405,10 @@ def dot_icon(level) -> QtGui.QIcon:
 
 
 def app_icon() -> QtGui.QIcon:
-    """A small mosaic of tiles (tessera) with a node graph on top."""
-    pixmap = QtGui.QPixmap(256, 256)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    p = QtGui.QPainter(pixmap)
-    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    colors = ["#1f77b4", "#5aa9e6", "#a9cdee", "#d9d8d0"]
-    for i in range(3):
-        for j in range(3):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QtGui.QColor(colors[(i + 2 * j) % 4]))
-            p.drawRoundedRect(QtCore.QRectF(22 + i * 72, 22 + j * 72, 64, 64), 12, 12)
-    p.end()
-    return QtGui.QIcon(pixmap)
+    """The application's icon, a small mosaic of tiles (tessera): tesselab/icon.svg, the same file `tesselab desktop`
+    installs for the app menu."""
+    from tesselab.desktop import ICON
+    return QtGui.QIcon(str(ICON))
 
 
 def icon_button(name, tooltip, checkable=False) -> QtWidgets.QToolButton:
