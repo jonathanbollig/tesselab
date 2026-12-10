@@ -7,6 +7,7 @@ its outputs (preview.py: drawn from the data's shape, for checking; the views ar
 variable: its value and the parameters bound to it. Nothing: the analysis's graph file (shared or not) and its
 variables. Every edit goes through the AnalysisCard.
 """
+import json
 import os
 
 from PySide6 import QtCore, QtWidgets
@@ -23,6 +24,14 @@ from tesselab.signature import bindings
 def _section(layout, text):
     layout.addSpacing(6)
     layout.addWidget(QtWidgets.QLabel(text.upper(), objectName="section"))
+
+
+def _mark_error(field, error):
+    """The field's error look on or off (a dynamic property needs the style applied again)."""
+    if bool(field.property("error")) != error:
+        field.setProperty("error", error)
+        field.style().unpolish(field)
+        field.style().polish(field)
 
 
 def _label(text, name="hint", wrap=True):
@@ -364,12 +373,13 @@ class Inspector(QtWidgets.QScrollArea):
     def _var_typed(self, var, field):
         p = self.var_fields.get(var, (None, None))[1]
         try:
-            import json
             value = p.from_text(field.text()) if p is not None else json.loads(field.text())
         except (ValueError, TypeError) as error:
             field.setToolTip(str(error))
-            field.setProperty("error", True)
+            _mark_error(field, True)
             return
+        field.setToolTip("The variable's value: every parameter bound to it takes it.")
+        _mark_error(field, False)
         if value != self.analysis.vars.get(var):
             self.card.set_var(var, value)
 
@@ -377,7 +387,7 @@ class Inspector(QtWidgets.QScrollArea):
         for var, (field, p) in self.var_fields.items():
             if var in self.analysis.vars and not field.hasFocus():
                 value = self.analysis.vars[var]
-                field.setText(p.to_text(value) if p is not None else str(value))
+                field.setText(p.to_text(value) if p is not None else json.dumps(value, ensure_ascii=False))  # (read back by json.loads)
 
     def _var_page(self, layout, var):
         layout.addWidget(_label(f"Variable {var}", "heading"))
