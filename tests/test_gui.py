@@ -1065,12 +1065,34 @@ def test_port_dimensions_and_box_widths(qapp):
 
 def test_graph_window_panel_and_readable_zoom(window, work, qapp):
     """Ctrl+B folds the side panel (and it stays folded the next time); the window opens at a readable zoom."""
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6.QtCore import Qt
     from tesselab.gui.graph_view import READABLE, GraphDialog
     card = window.open_analysis(mix_analysis(work))
     settle(qapp)
     dialog = GraphDialog.show_for(card)
     settle(qapp)
     assert dialog.view.transform().m11() >= READABLE - 1e-9
+    # zoom with Ctrl+ and Ctrl- (about the view's center) and a touchpad's pinch
+    scale = lambda: dialog.view.transform().m11()
+    start = scale()
+    dialog.zoom_in()
+    assert scale() == pytest.approx(start * 1.25)
+    dialog.zoom_out()
+    assert scale() == pytest.approx(start)
+    from PySide6.QtTest import QTest
+    dialog.activateWindow()
+    dialog.view.setFocus()
+    QTest.keyClick(dialog.view, Qt.Key.Key_Minus, Qt.KeyboardModifier.ControlModifier)
+    assert scale() == pytest.approx(start / 1.25)
+    QTest.keyClick(dialog.view, Qt.Key.Key_Plus, Qt.KeyboardModifier.ControlModifier)
+    assert scale() == pytest.approx(start)
+    viewport = dialog.view.viewport()
+    at = QtCore.QPointF(viewport.rect().center())
+    pinch = QtGui.QNativeGestureEvent(Qt.NativeGestureType.ZoomNativeGesture, QtGui.QPointingDevice.primaryPointingDevice(),
+                                      2, at, at, viewport.mapToGlobal(at), 0.1, QtCore.QPointF())
+    QtWidgets.QApplication.sendEvent(viewport, pinch)
+    assert scale() == pytest.approx(start * 1.1)
     assert dialog.inspector.isVisibleTo(dialog)
     dialog.panel_button.toggle()  # as Ctrl+B
     assert not dialog.inspector.isVisibleTo(dialog)

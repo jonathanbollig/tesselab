@@ -16,7 +16,7 @@ them); a legend of the symbols sits in the bottom right corner.
 
 Mouse: drag a box to move it (it snaps to the grid; positions belong to the graph and are saved with it); drag on
 empty space to select several; pan with the middle button or Space + drag; zoom with Ctrl or Shift + wheel (the wheel
-scrolls). Drag from an output to an input (or back) to connect, a connection off its input to move it, or onto empty
+scrolls), a touchpad's pinch, or Ctrl+ and Ctrl-. Drag from an output to an input (or back) to connect, a connection off its input to move it, or onto empty
 space to remove it; drop a new connection from an output on empty space to add a node that takes it. Drag a
 variable's row from the table onto a node to bind one of its parameters. Double-click a node: its section in the main
 window; double-click empty space or Shift+A: add a node by name; double-click a variable: edit its value. Right-click
@@ -51,6 +51,7 @@ ROW_MAX = 140  # the most a file or variable row asks of a box's width
 TITLE_MAX = 115  # the most a title asks of a box's width (a longer one is cut with "…")
 TIMING_W = 40  # room kept at the header's right for the time ("123 ms")
 TIP_DELAY = 350  # ms the mouse rests before a tool tip shows (Qt's own wait is about twice that)
+ZOOM_STEP = 1.25  # Ctrl+ and Ctrl-
 READABLE = 0.85  # the smallest zoom when the window opens: the boxes' text can be read
 DIM = 0.3  # opacity of what does not accept the dragged data
 GHOST = 0.3  # opacity of a wire where it passes behind a box (drawn faintly over the box)
@@ -905,6 +906,10 @@ class GraphView(QtWidgets.QGraphicsView):
     def viewportEvent(self, event):
         if event.type() == QtCore.QEvent.Type.ToolTip:
             return True  # shown by _show_tip
+        if event.type() == QtCore.QEvent.Type.NativeGesture:  # a touchpad's pinch (Wayland, X11 with XInput 2.4, macOS)
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                self.zoom(1 + event.value())  # value: the change of scale since the last event
+                return True
         return super().viewportEvent(event)
 
     def _show_tip(self):
@@ -944,10 +949,15 @@ class GraphView(QtWidgets.QGraphicsView):
         super().resizeEvent(event)
         self.dialog.place_overlays()
 
-    def zoom(self, factor, anchor=None):
+    def zoom(self, factor, center=False):
+        """Zoom by factor, between 25 % and 250 %: about the mouse (wheel, pinch), or the view's center (keys: the
+        mouse may be anywhere)."""
         scale = self.transform().m11()
         factor = max(0.25 / scale, min(2.5 / scale, factor))
+        if center:
+            self.setTransformationAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.scale(factor, factor)
+        self.setTransformationAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.dialog.zoom_changed()
 
     def wheelEvent(self, event):
@@ -1200,7 +1210,9 @@ class GraphDialog(QtWidgets.QDialog):
     def _shortcuts(self):
         card = self.card
         for keys, slot in (("Ctrl+Z", card.undo), ("Ctrl+Shift+Z", card.redo), ("Ctrl+Y", card.redo),
-                           ("Ctrl+S", card.save), ("Ctrl+B", lambda: self.panel_button.toggle())):
+                           ("Ctrl+S", card.save), ("Ctrl+B", lambda: self.panel_button.toggle()),
+                           # Ctrl+= is Ctrl++ without Shift where + is a shifted key (US layout)
+                           ("Ctrl++", self.zoom_in), ("Ctrl+=", self.zoom_in), ("Ctrl+-", self.zoom_out)):
             QtGui.QShortcut(QtGui.QKeySequence(keys), self, activated=slot)  # the main window's do not reach here
         for keys, slot in (("Delete", self.delete_selection), ("Backspace", self.delete_selection),
                            ("Ctrl+D", self.duplicate_selection), ("F2", self.rename_selection),
@@ -1618,6 +1630,12 @@ class GraphDialog(QtWidgets.QDialog):
         self.set_positions({("node", n): p for n, p in auto.items()})
         self.redraw()
         self.fit()
+
+    def zoom_in(self):
+        self.view.zoom(ZOOM_STEP, center=True)
+
+    def zoom_out(self):
+        self.view.zoom(1 / ZOOM_STEP, center=True)
 
     def fit(self, readable=False):
         """The whole graph in view, left of the corner overlays (a small graph is not blown up). readable: not smaller
@@ -2370,7 +2388,7 @@ class GraphDialog(QtWidgets.QDialog):
 
 _HELP = """<b>The graph</b><br>
 Drag a node to move it (it snaps to the grid). Drag on empty space to select several; pan with the middle mouse
-button or Space + drag; zoom with Ctrl or Shift + wheel.<br><br>
+button or Space + drag; zoom with Ctrl or Shift + wheel, a pinch on the touchpad, or Ctrl+ and Ctrl-.<br><br>
 <b>Connect</b>: drag from an output (right edge) to an input (left edge), or back. Drag a connection off its input
 to move it, or onto empty space to remove it. Drop a new connection on empty space to add a node that takes it.
 Right-click an input for its choices.<br><br>
