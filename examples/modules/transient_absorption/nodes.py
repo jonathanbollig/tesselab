@@ -242,6 +242,8 @@ class GlobalFit(tesselab.Node):
         data = inputs.data
         if not params.lifetimes:
             raise ValueError("Give at least one starting lifetime.")
+        if min(params.lifetimes) <= 0:  # (fitted on a log scale)
+            raise ValueError("The starting lifetimes must be positive.")
         delays, signal = data.delay.values, data.dA.values
         taus, errors, das, model, converged = analysis.global_fit(delays, signal, params.lifetimes, params.fit_range,
                                                                   params.max_iterations)
