@@ -124,7 +124,8 @@ def content_hash(dataset) -> str:
         if values.dtype.kind == "O":
             digest.update(json.dumps(values.tolist(), default=repr).encode())
         else:
-            digest.update(np.ascontiguousarray(values).tobytes())
+            # the bytes in place (no copy of a contiguous array; tobytes() copied every output on each hash)
+            digest.update(np.ascontiguousarray(values).reshape(-1).view(np.uint8))
     digest.update(json.dumps(dataset.attrs, sort_keys=True, default=repr).encode())
     return digest.hexdigest()
 

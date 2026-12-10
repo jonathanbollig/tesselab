@@ -246,6 +246,8 @@ class Tabs(QtWidgets.QWidget):
         self.setCurrentIndex(self.stack.indexOf(widget))
 
     def setTabText(self, index, text):
+        if self.bar.tabText(index) == text:  # (asked at every step of a dragged cursor)
+            return
         self.bar.setTabText(index, text)
         self._changed()
 
@@ -257,11 +259,13 @@ class Tabs(QtWidgets.QWidget):
 
 
 def _detach(ref):
-    """Before Python shuts down (atexit): Qt still passes the events of the widgets it deletes at exit through the
-    application's event filters and signals, and calling Python then made shiboken allocate memory without end."""
+    """When the window closes, and before Python shuts down (atexit): Qt still passes the events of the widgets it
+    deletes at exit through the application's event filters and signals, and calling Python then made shiboken
+    allocate memory without end."""
     window = ref()
     app = QtWidgets.QApplication.instance()
-    if window is not None and app is not None:
+    if window is not None and app is not None and not getattr(window, "_detached", False):
+        window._detached = True  # (once: on close, and again at exit)
         app.removeEventFilter(window)
         try:
             app.focusChanged.disconnect(window._focus_changed)
@@ -602,10 +606,10 @@ class Window(QtWidgets.QMainWindow):
         self.project = project
         self.registry = Registry(root, extra=self.extra_modules, trusted=trusted)
         self.engine = Engine(self.registry, project)
+        self.runner.drop_pending()  # late results of the old project's tasks must not reach the new engine
         self.runner.engine = self.engine
         self.explorer.set_project(project, self.registry)
         self.runner.warm(self.registry)
-        self.runner.drop_pending()  # late results of the old project's tasks must not reach the new engine
         recent = [root] + [p for p in self.recent_projects() if p != root]
         self.settings.setValue("recent_projects", recent[:10])
         self.setWindowTitle(f"Tesselab · {project.name}")
@@ -1170,3 +1174,4 @@ class Window(QtWidgets.QMainWindow):
         self.follow.set_on(False)
         worker.shutdown()
         super().closeEvent(event)
+        _detach(weakref.ref(self))  # a closed window no longer filters the application's events

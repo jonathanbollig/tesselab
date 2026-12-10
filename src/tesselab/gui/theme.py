@@ -376,11 +376,17 @@ def icon(name, color=None) -> QtGui.QIcon:
     return line_icon(draw, color, key=name)
 
 
+_dot_cache = {}  # (color, running) -> QIcon
+
+
 def dot_icon(level) -> QtGui.QIcon:
     """The status dot: green when everything ran without warnings, else the color of the worst level."""
     colors = {None: _current["roles"]["good"], "info": _current["roles"]["good"],
               "warning": _current["roles"]["warning"], "error": _current["roles"]["error"],
               "running": _current["accent"], "waiting": _current["muted"]}
+    key = (colors.get(level, _current["muted"]), level == "running")  # (asked at every result that arrives)
+    if key in _dot_cache:
+        return _dot_cache[key]
     pixmap = QtGui.QPixmap(48, 48)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QtGui.QPainter(pixmap)
@@ -394,7 +400,8 @@ def dot_icon(level) -> QtGui.QIcon:
     else:
         painter.drawEllipse(QtCore.QRectF(10, 10, 28, 28))
     painter.end()
-    return QtGui.QIcon(pixmap)
+    _dot_cache[key] = QtGui.QIcon(pixmap)
+    return _dot_cache[key]
 
 
 def app_icon() -> QtGui.QIcon:
