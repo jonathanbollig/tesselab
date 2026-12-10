@@ -178,16 +178,17 @@ def has_own_modules(root) -> bool:
 # --- data recognized by templates --------------------------------------------------------------------------------
 def _matches(folder, pattern, names_cache):
     """Whether some file or folder in `folder` matches a glob relative to it (e.g. 'powers/*.csv', 'data/*.csv')."""
-    directory, _, name_pattern = pattern.rpartition("/")
+    folder_only = pattern.endswith("/")  # 'powers/': a folder of that name
+    directory, _, name_pattern = pattern.rstrip("/").rpartition("/")
     path = os.path.join(folder, directory) if directory else folder
     if path not in names_cache:
         try:
             names_cache[path] = os.listdir(path)
         except OSError:
             names_cache[path] = []
-    if name_pattern.endswith("/"):
-        name_pattern = name_pattern[:-1]
-    return any(fnmatch.fnmatch(n.lower(), name_pattern.lower()) for n in names_cache[path])
+    return any(fnmatch.fnmatch(n.lower(), name_pattern.lower()) and (not folder_only or
+                                                                    os.path.isdir(os.path.join(path, n)))
+               for n in names_cache[path])
 
 
 def recognizes(template, folder, names_cache=None) -> bool:

@@ -1002,7 +1002,7 @@ class Window(QtWidgets.QMainWindow):
             return
         from tesselab import export
         default = os.path.join(self.project.root if self.project else os.getcwd(), "exports",
-                               f"{card.analysis.label}.pdf")
+                               f"{export.file_name(card.analysis.label)}.pdf")
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export (PDF, with a JSON of the plotted data next to "
                                                               "it)", default, "PDF (*.pdf)")
         if not path:

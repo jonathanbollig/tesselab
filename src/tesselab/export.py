@@ -15,6 +15,7 @@ pictures in the PDF and only named in the JSON.
 """
 import json
 import os
+import re
 
 from tesselab.analysis import Analysis, write_json
 from tesselab.engine import Engine, provenance
@@ -97,7 +98,12 @@ def write_pdf(path, data, figures, images):
                 if data.get("comment"):
                     fig.text(0.06, y, f"“{data['comment']}”", fontsize=9, style="italic", va="top")
                     y -= 0.022
-                for node in data["nodes"]:
+                for n, node in enumerate(data["nodes"]):
+                    if y < 0.5:  # the plots need the rest of the page; the JSON has everything
+                        fig.text(0.06, y, f"… and {len(data['nodes']) - n} more nodes (see the JSON)", fontsize=6.5,
+                                 va="top", color="#52514e")
+                        y -= 0.016
+                        break
                     parts = [f"{k} = {v[0]:.4g}" + (f" ± {v[1]:.2g}" if v[1] is not None else "")
                              for k, v in node.get("key_results", {}).items() if v and v[0] is not None]
                     params = ", ".join(f"{k}={_short(v)}" for k, v in node.get("params", {}).items())
@@ -144,7 +150,15 @@ def _qimage_array(image):
     image = image.convertToFormat(image.Format.Format_RGBA8888)
     width, height = image.width(), image.height()
     buffer = image.constBits()
-    return np.frombuffer(buffer, dtype=np.uint8).reshape(height, image.bytesPerLine() // 4, 4)[:, :width]
+    # a copy: the array must not point into the QImage, which is freed when this function returns
+    return np.frombuffer(buffer, dtype=np.uint8).reshape(height, image.bytesPerLine() // 4, 4)[:, :width].copy()
+
+
+def file_name(label) -> str:
+    """A label as a file name in one folder: no folder separators (a label is free text in the analysis file and
+    must not place the export somewhere else), not empty."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(label)).strip(". ")
+    return name or "analysis"
 
 
 def export_file(analysis_path, pdf_path=None, extra_modules=()):
@@ -162,6 +176,6 @@ def export_file(analysis_path, pdf_path=None, extra_modules=()):
     analysis = Analysis.load(analysis_path)
     if pdf_path is None:
         base = project.root if project else os.path.dirname(os.path.abspath(analysis_path))
-        pdf_path = os.path.join(base, "exports", f"{analysis.label}.pdf")
+        pdf_path = os.path.join(base, "exports", f"{file_name(analysis.label)}.pdf")
     export_analysis(engine, analysis, pdf_path)
     return pdf_path

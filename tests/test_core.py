@@ -534,3 +534,13 @@ def test_bind_swaps_and_chains_variables():
     assert list(swapped.a.values) == [3, 4] and list(swapped.b.values) == [1, 2]
     chained = bind(Signature(b=Var("n"), c=Var("n")), data, {"b": "a", "c": "b"})
     assert list(chained.b.values) == [1, 2] and list(chained.c.values) == [3, 4]
+
+
+def test_a_folder_pattern_and_export_names(tmp_path):
+    from tesselab.export import file_name
+    from tesselab.project import _matches
+    (tmp_path / "powers").mkdir()
+    (tmp_path / "notes").write_text("")
+    assert _matches(str(tmp_path), "powers/", {}) and not _matches(str(tmp_path), "notes/", {})
+    assert _matches(str(tmp_path), "notes", {})
+    assert file_name("../../x/y") == "_.._x_y" and file_name("5_UC@2") == "5_UC@2" and file_name("..") == "analysis"
