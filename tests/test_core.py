@@ -8,7 +8,7 @@ import xarray as xr
 
 from tesselab import P, Signature, Var, PlotSpec, Axis, Line, Lines, Panel, Heatmap
 from tesselab import units
-from tesselab.analysis import Analysis, CycleError, Source, instantiate
+from tesselab.analysis import Analysis, CycleError, Source, describe_changes, instantiate
 from tesselab.engine import Engine, Key
 from tesselab.modules import Registry
 from tesselab.signature import bind, bindings
@@ -25,6 +25,27 @@ def test_units():
     assert units.from_display(units.to_display(400e-9, "m", "eV"), "m", "eV") == pytest.approx(400e-9)
     with pytest.raises(ValueError):
         units.to_display(1, "m", "kg")
+
+
+def test_describe_changes():
+    """The lines the unsaved dialog shows: values, bindings, nodes, connections, variables."""
+    before = {"label": "a", "comment": "", "vars": {"lam": 2.6e-7},
+              "nodes": {"t": {"node": "m/table", "params": {"file": "x.csv"}},
+                        "s": {"node": "m/svd", "inputs": {"data": "t.table"}, "params": {"n": 3, "w": {"var": "lam"}}},
+                        "old": {"node": "m/plot"}}}
+    after = json.loads(json.dumps(before))
+    after["vars"]["lam"] = 2.7e-7
+    after["nodes"]["s"]["params"]["n"] = 4
+    after["nodes"]["s"]["params"]["w"] = 1.0
+    after["nodes"]["s"]["inputs"]["data"] = None
+    after["nodes"]["s"]["pos"] = [3, 4]
+    del after["nodes"]["old"]
+    after["nodes"]["new"] = {"node": "m/mcr", "label": "MCR"}
+    assert describe_changes(before, before) == []
+    assert describe_changes(None, after) == ["New: not saved yet"]
+    assert describe_changes(before, after) == [
+        "lam: 2.6e-07 → 2.7e-07", "s · n: 3 → 4", "s · w: unbound from lam, 1", "s · data: disconnected",
+        "Removed old", "Added MCR", "Boxes moved in the graph"]
 
 
 def test_param_text_round_trips():

@@ -1,5 +1,6 @@
 """
-Dialogs: linking an input to another analysis, the command palette, the list of modules, choosing the procedures.
+Dialogs: linking an input to another analysis, the command palette, the list of modules, choosing the procedures,
+what to do with unsaved changes before closing.
 """
 import os
 
@@ -198,3 +199,191 @@ class ProcedureDialog(QtWidgets.QDialog):
     def chosen(self) -> list[str]:
         return [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())
                 if self.list.item(i).checkState() == Qt.CheckState.Checked]
+
+
+class UnsavedDialog(QtWidgets.QDialog):
+    """Before a window or tab closes: every analysis with unsaved changes as a row of its own, with what changed and
+    a Save | Discard switch (Save at first); Save all and Discard all set every switch. The main button says what
+    will happen ("Save 2, discard 1 and close"). entries: (key, label, where, changes) per analysis; where is a
+    short line (procedure and file), changes the lines of analysis.describe_changes."""
+    SHOWN = 4  # change lines shown per analysis; the rest in "+ n more" (its tool tip has them all)
+
+    def __init__(self, parent, entries, title="Close the window?"):
+        super().__init__(parent)
+        from tesselab.gui import theme
+        self.setWindowTitle("Unsaved changes")
+        self.setObjectName("unsaved_dialog")
+        self.setStyleSheet(self._style(theme))
+        self.choices, self.rows = {}, {}
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(12)
+        badge = QtWidgets.QLabel(objectName="badge")
+        badge.setPixmap(theme.icon("save", "#ffffff").pixmap(QtCore.QSize(22, 22), self.devicePixelRatioF()))
+        badge.setFixedSize(38, 38)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        top.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        heading = QtWidgets.QVBoxLayout()
+        heading.setSpacing(2)
+        heading.addWidget(QtWidgets.QLabel(title, objectName="label"))
+        n = len(entries)
+        heading.addWidget(QtWidgets.QLabel(
+            "This experiment has unsaved changes." if n == 1 else f"{n} experiments have unsaved changes. "
+            f"Choose for each whether to keep them.", objectName="hint", wordWrap=True))
+        top.addLayout(heading, 1)
+        layout.addLayout(top)
+
+        rows = QtWidgets.QWidget(objectName="rows")
+        rows_layout = QtWidgets.QVBoxLayout(rows)
+        rows_layout.setContentsMargins(0, 0, 0, 0)
+        rows_layout.setSpacing(8)
+        for key, label, where, changes in entries:
+            rows_layout.addWidget(self._row(key, label, where, changes))
+        rows_layout.addStretch()
+        scroll = QtWidgets.QScrollArea(objectName="rows_scroll", widgetResizable=True)
+        scroll.setWidget(rows)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        rows.adjustSize()
+        scroll.setMinimumHeight(min(rows.sizeHint().height(), 440))
+        # as wide as the rows want (the scroll area would cut their switches off), room for the scroll bar if any
+        bar = scroll.verticalScrollBar().sizeHint().width() if rows.sizeHint().height() > 440 else 0
+        scroll.setMinimumWidth(rows.sizeHint().width() + bar)
+        layout.addWidget(scroll, 1)
+
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.setSpacing(6)
+        if n > 1:
+            for text, save in (("Save all", True), ("Discard all", False)):
+                button = QtWidgets.QPushButton(text, objectName="link", flat=True)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.clicked.connect(lambda _=False, save=save: self.set_all(save))
+                bottom.addWidget(button)
+        bottom.addStretch()
+        cancel = QtWidgets.QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(cancel)
+        self.go = QtWidgets.QPushButton(objectName="go")
+        self.go.setDefault(True)
+        self.go.clicked.connect(self.accept)
+        bottom.addWidget(self.go)
+        layout.addLayout(bottom)
+        self.resize(max(540, self.sizeHint().width()), self.sizeHint().height())
+        self._update()
+
+    def _row(self, key, label, where, changes):
+        row = QtWidgets.QFrame(objectName="unsaved_row")
+        grid = QtWidgets.QGridLayout(row)
+        grid.setContentsMargins(12, 9, 10, 10)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(1)
+        dot = QtWidgets.QLabel(objectName="dot")
+        dot.setFixedSize(8, 8)
+        grid.addWidget(dot, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+        name = QtWidgets.QLabel(label, objectName="name")
+        grid.addWidget(name, 0, 1)
+        switch = QtWidgets.QWidget()
+        switch_layout = QtWidgets.QHBoxLayout(switch)
+        switch_layout.setContentsMargins(0, 0, 0, 0)
+        switch_layout.setSpacing(0)
+        group = QtWidgets.QButtonGroup(row)
+        for text, side in (("Save", "save"), ("Discard", "discard")):
+            button = QtWidgets.QPushButton(text, objectName=side, checkable=True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            group.addButton(button)
+            switch_layout.addWidget(button)
+        group.buttons()[0].setChecked(True)
+        group.buttonToggled.connect(lambda *_: self._update())
+        grid.addWidget(switch, 0, 2, 2, 1, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        if where:
+            place = QtWidgets.QLabel(where, objectName="where")
+            place.setToolTip(where)
+            grid.addWidget(place, 1, 1)
+        shown = changes[:self.SHOWN] if len(changes) > self.SHOWN + 1 else changes
+        text = "".join(f"<div>•&nbsp;{_html(line)}</div>" for line in shown)
+        if len(shown) < len(changes):
+            text += f"<div><i>+ {len(changes) - len(shown)} more</i></div>"
+        lines = QtWidgets.QLabel(text, objectName="changes", wordWrap=True, textFormat=Qt.TextFormat.RichText)
+        if len(shown) < len(changes):
+            lines.setToolTip("<br>".join(_html(line) for line in changes))
+        grid.addWidget(lines, 2, 1, 1, 2)
+        grid.setRowMinimumHeight(2, 0)
+        grid.setColumnStretch(1, 1)
+        self.choices[key], self.rows[key] = group, row
+        return row
+
+    def set_all(self, save):
+        for group in self.choices.values():
+            group.buttons()[0 if save else 1].setChecked(True)
+
+    def result_choices(self) -> dict:
+        """{key: True to save, False to discard}."""
+        return {key: group.buttons()[0].isChecked() for key, group in self.choices.items()}
+
+    def _update(self):
+        choices = self.result_choices()
+        saving = sum(choices.values())
+        dropping = len(choices) - saving
+        for key, row in self.rows.items():
+            row.setProperty("discard", not choices[key])
+            row.style().unpolish(row)
+            row.style().polish(row)
+            for child in row.findChildren(QtWidgets.QLabel):
+                child.style().unpolish(child)
+                child.style().polish(child)
+        if not dropping:
+            text = "Save and close" if saving == 1 else f"Save {saving} and close"
+        elif not saving:
+            text = "Discard and close" if dropping == 1 else f"Discard {dropping} and close"
+        else:
+            text = f"Save {saving}, discard {dropping} and close"
+        self.go.setText(text)
+        self.go.setProperty("discarding", not saving)
+        self.go.style().unpolish(self.go)
+        self.go.style().polish(self.go)
+
+    @staticmethod
+    def _style(theme):
+        t = theme.current()
+        red = t["roles"]["error"]
+        red_light = "#3d2220" if t["dark"] else "#fbe9e7"
+        r = theme.CONTROL_R
+        return f"""
+#unsaved_dialog {{ background: {t['card']}; }}
+#rows, #rows_scroll, #rows_scroll > QWidget > QWidget {{ background: transparent; }}
+#badge {{ background: {t['amber']}; border-radius: 19px; }}
+#unsaved_row {{ background: {t['tile']}; border: 1px solid {t['border']}; border-radius: {theme.TILE_R}px; }}
+#unsaved_row[discard="true"] {{ background: transparent; border-style: dashed; }}
+#unsaved_row #dot {{ background: {t['amber']}; border-radius: 4px; }}
+#unsaved_row[discard="true"] #dot {{ background: {red}; }}
+#unsaved_row #name {{ font-size: 14px; font-weight: 600; }}
+#unsaved_row[discard="true"] #name {{ color: {t['muted']}; text-decoration: line-through; }}
+#unsaved_row #where {{ color: {t['muted']}; font-size: 11.5px; }}
+#unsaved_row #changes {{ color: {t['ink2']}; padding-top: 5px; }}
+#unsaved_row[discard="true"] #changes {{ color: {t['muted']}; }}
+#unsaved_row QPushButton {{ padding: 2px 11px; min-width: 50px; }}
+#unsaved_row #save {{ border-top-right-radius: 0; border-bottom-right-radius: 0; }}
+#unsaved_row #discard {{ border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }}
+#unsaved_row #save:checked {{ background: {t['accent_light']}; color: {t['accent']}; border-color: {t['accent']};
+                              border-right: 1px solid {t['accent']}; }}
+#unsaved_row #discard:checked {{ background: {red_light}; color: {red}; border: 1px solid {red}; }}
+#unsaved_row #save:!checked, #unsaved_row #discard:!checked {{ color: {t['muted']}; }}
+#link {{ color: {t['accent']}; padding: 3px 6px; }}
+#link:hover {{ text-decoration: underline; background: transparent; }}
+#go {{ background: {t['accent']}; color: white; border-color: {t['accent']}; padding: 4px 14px; font-weight: 600; }}
+#go:hover {{ background: {t['accent']}; }}
+#go[discarding="true"] {{ background: {red}; border-color: {red}; }}
+"""
+
+
+def _html(text) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def ask_unsaved(parent, entries, title="Close the window?"):
+    """The UnsavedDialog: {key: save?}, or None when cancelled (tests replace this function)."""
+    dialog = UnsavedDialog(parent, entries, title)
+    return dialog.result_choices() if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted else None

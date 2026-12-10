@@ -57,6 +57,11 @@ def setup(path, inline=True):
     for module in (widgets, card_module, window_module, graph_module):
         module.message_box = fake_box
 
+    def fake_unsaved(parent, entries, title=""):  # ANSWER as in the old box: 0 save all, 1 discard all, 2 cancel
+        boxes.append((title, "\n".join(f"{e[1]}: {'; '.join(e[3])}" for e in entries), ("Save", "Discard", "Cancel")))
+        return None if ANSWER["value"] >= 2 else {e[0]: ANSWER["value"] == 0 for e in entries}
+    window_module.ask_unsaved = fake_unsaved
+
     def fake_exec(menu, *args, **kwargs):
         menus.append([a.text() for a in menu.actions()])
         return None

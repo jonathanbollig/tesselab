@@ -24,11 +24,12 @@ import weakref
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
-from tesselab import procedures as P, worker
-from tesselab.analysis import Analysis, AnalysisError, write_json
+from tesselab import params as params_module, procedures as P, worker
+from tesselab.analysis import Analysis, AnalysisError, describe_changes, is_var, short_value, write_json
 from tesselab.engine import Engine, provenance
 from tesselab.gui import theme
 from tesselab.gui.card import AnalysisCard, Shared
+from tesselab.gui.dialogs import ask_unsaved
 from tesselab.gui.explorer import VIEW_SUFFIX, Explorer
 from tesselab.gui.runner import Runner
 from tesselab.gui.watch import Follow
@@ -796,16 +797,19 @@ class Window(QtWidgets.QMainWindow):
 
     def close_tab(self, index):
         tab = self.tabs.widget(index)
+        # one question for the whole tab; an analysis also open in another tab loses nothing
+        alone = [c for c in tab.cards if all(self.tab_of(o) is tab for o in c.shared.cards)]
+        if not self._confirm_unsaved(alone, f"Close the tab {tab.title()}?"):
+            return
         for card in list(tab.cards):
-            if not self.close_card(card):
-                return
+            self._drop_card(card)
         self.tabs.removeTab(index)
         tab.deleteLater()
         if self.tabs.count() == 0:
             self.new_tab()
 
     def close_all_tabs(self) -> bool:
-        if not self._confirm_unsaved(list(self.cards())):
+        if not self._confirm_unsaved(list(self.cards()), "Close all tabs?"):
             return False
         while self.tabs.count():
             tab = self.tabs.widget(0)
@@ -873,7 +877,8 @@ class Window(QtWidgets.QMainWindow):
         return card
 
     def close_card(self, card) -> bool:
-        if not card.others() and not self._confirm_unsaved([card]):  # open in another tab: nothing is lost
+        if not card.others() and not self._confirm_unsaved([card], f"Close {card.analysis.label}?"):
+            # (open in another tab: nothing is lost)
             return False
         self._drop_card(card)
         return True
@@ -894,7 +899,9 @@ class Window(QtWidgets.QMainWindow):
         self._update_explorer()
         self.follow.schedule()
 
-    def _confirm_unsaved(self, cards) -> bool:
+    def _confirm_unsaved(self, cards, title="Close the window?") -> bool:
+        """Before cards close: one dialog for every analysis among them with unsaved changes, showing what changed,
+        to save or discard each one (or all). False: cancelled, or a save failed (the rest stays open)."""
         unsaved, seen = [], set()
         for c in cards:  # one card per analysis (it may be open in several tabs)
             if c.is_unsaved() and id(c.analysis) not in seen:
@@ -902,12 +909,80 @@ class Window(QtWidgets.QMainWindow):
                 unsaved.append(c)
         if not unsaved:
             return True
-        names = ", ".join(c.analysis.label for c in unsaved)
-        answer = message_box(self, "Unsaved changes", f"Save the changes to {names}?",
-                             ("Save", "Discard", "Cancel"), default=0, icon="warning")
-        if answer == 0:
-            return all(self.save_card(c) for c in unsaved)
-        return answer == 1
+        choices = ask_unsaved(self, [(id(c.analysis), c.analysis.label or "(no name)", self._unsaved_where(c),
+                                      self.unsaved_changes(c)) for c in unsaved], title)
+        if choices is None:
+            return False
+        return all(self.save_card(c) for c in unsaved if choices.get(id(c.analysis)))
+
+    def _unsaved_where(self, card) -> str:
+        """The line under an analysis's name in the unsaved dialog: its procedure, and the file it is saved in."""
+        analysis = card.analysis
+        parts = []
+        if analysis.procedure:
+            try:
+                parts.append(self.registry.procedure(analysis.procedure["id"]).name)
+            except KeyError:
+                parts.append(analysis.procedure["id"])
+        if analysis.path:
+            folder, name = os.path.split(analysis.path)
+            parts.append(os.path.join(os.path.basename(folder), name))
+        else:
+            parts.append("not saved anywhere yet")
+        return "  ·  ".join(parts)
+
+    def unsaved_changes(self, card) -> list[str]:
+        """What saving would keep, as the window names it (node titles, parameter labels, values in display units)."""
+        analysis = card.analysis
+
+        def param(name, key):
+            try:
+                return params_module.find(self.engine.node_class(analysis, name).params, key)
+            except Exception:
+                return None
+
+        def shown(p, value):
+            unit = getattr(p, "display", None) or getattr(p, "unit", None) or ""
+            unit = {"cm-1": "cm⁻¹"}.get(unit, unit)
+            return f"{p.to_text(value)} {unit}".strip()
+
+        def node_title(name, entry):
+            group = card.groups.get(name)
+            if group is not None and name in analysis.nodes and entry is analysis.nodes[name]:
+                return group.title()
+            try:
+                node_name = self.registry.node_class(entry["node"]).name
+            except Exception:
+                node_name = entry.get("node", name)
+            return f"{node_name}: {entry['label']}" if entry.get("label") else node_name
+
+        def value_text(name, key, value):
+            p = param(name, key)
+            if p is None:
+                return key.replace("_", " "), "–" if value is None else short_value(value)
+            label = p.label
+            if value is None or is_var(value):
+                return label, "–"
+            try:
+                return label, shown(p, value) or "–"
+            except Exception:
+                return label, short_value(value)
+
+        def var_text(var, value):
+            for name, entry in analysis.nodes.items():
+                for key, bound in entry.get("params", {}).items():
+                    if is_var(bound) and bound["var"] == var and (p := param(name, key)) is not None:
+                        try:
+                            return shown(p, value)
+                        except Exception:
+                            break
+            return short_value(value)
+
+        def default(name, key):
+            p = param(name, key)
+            return p.default_value() if p is not None else None
+
+        return describe_changes(card.saved_content, analysis.state(), node_title, value_text, var_text, default)
 
     def _update_explorer(self):
         tab = self.tabs.currentWidget()

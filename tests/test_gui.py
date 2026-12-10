@@ -46,6 +46,8 @@ def window(qapp, work, monkeypatch):
     import tesselab.gui.card as card_module
     monkeypatch.setattr(window_module, "message_box", lambda *args, **kwargs: 1)
     monkeypatch.setattr(card_module, "message_box", lambda *args, **kwargs: 0)
+    # unsaved changes on closing: discard them all
+    monkeypatch.setattr(window_module, "ask_unsaved", lambda parent, entries, title="": {e[0]: False for e in entries})
     w = Window(work.root, inline=True)
     w.resize(1300, 900)
     w.show()
@@ -393,6 +395,49 @@ def test_closing_a_linked_analysis_recomputes_the_ones_linking_to_it(window, wor
     window.close_card(a)  # "Discard" (the fixture's answer)
     settle(qapp)
     assert not changed()
+
+
+def test_closing_a_tab_asks_once_for_its_unsaved_analyses(window, work, qapp, monkeypatch):
+    """One dialog for the whole tab, listing each unsaved analysis with what changed; each is saved or discarded as
+    chosen; Cancel keeps the tab."""
+    import tesselab.gui.window as window_module
+    a = window.open_analysis(mix_analysis(work, "a"))
+    b = window.open_analysis(mix_analysis(work, "b"))
+    window.open_analysis(mix_analysis(work, "c"))  # unchanged: not asked about
+    settle(qapp)
+    a.set_param("svd", "components", 2)
+    b.edit(lambda: b.analysis.doc.__setitem__("comment", "changed"))
+    asked = []
+
+    def answer(parent, entries, title=""):
+        asked.append((title, [(e[1], e[3]) for e in entries]))
+        return {entries[0][0]: True, entries[1][0]: False} if len(asked) > 1 else None
+    monkeypatch.setattr(window_module, "ask_unsaved", answer)
+    tabs = window.tabs.count()
+    window.close_tab(window.tabs.currentIndex())  # Cancel
+    assert window.tabs.count() == tabs and a.is_unsaved() and b.is_unsaved()
+    title, entries = asked[0]
+    assert title.startswith("Close the tab")
+    assert [label for label, _ in entries] == ["a", "b"]
+    assert entries[0][1] == ["SVD · components: 3 → 2"]
+    assert entries[1][1] == ["Comment changed"]
+    window.close_tab(window.tabs.currentIndex())  # save a, discard b
+    assert len(asked) == 2
+    assert Analysis.load(a.analysis.path).nodes["svd"]["params"]["components"] == 2
+    assert Analysis.load(b.analysis.path).doc.get("comment", "") == ""
+
+
+def test_unsaved_dialog(qapp):
+    from PySide6 import QtWidgets
+    from tesselab.gui.dialogs import UnsavedDialog
+    dialog = UnsavedDialog(None, [(1, "a", "Proc · x/a.json", ["one", "two"]),
+                                  (2, "b", "", [f"line {i}" for i in range(9)])])
+    assert dialog.result_choices() == {1: True, 2: True} and dialog.go.text() == "Save 2 and close"
+    dialog.choices[2].buttons()[1].setChecked(True)
+    assert dialog.result_choices() == {1: True, 2: False} and dialog.go.text() == "Save 1, discard 1 and close"
+    dialog.set_all(False)
+    assert dialog.go.text() == "Discard 2 and close" and dialog.rows[1].property("discard")
+    assert "+ 5 more" in dialog.rows[2].findChild(QtWidgets.QLabel, "changes").text()
 
 
 def test_experiments_in_the_explorer(window, work, qapp):

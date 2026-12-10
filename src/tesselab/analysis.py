@@ -449,3 +449,84 @@ def instantiate(template, values) -> dict:
     if not doc["view"].get("order"):
         doc["view"]["order"] = list(doc["nodes"])
     return doc
+
+
+def describe_changes(before, after, node_title=None, value_text=None, var_text=None, default=None) -> list[str]:
+    """What changed between two states of an analysis (Analysis.content()), as short lines for the person who is
+    about to lose or keep them: "fit num: 5 → 6", "Added Δ spectra". before None: never saved. The callbacks give
+    names and values as the window shows them: node_title(instance, its entry), value_text(instance, parameter, value) ->
+    (label, text), var_text(variable, value) -> text, default(instance, parameter): the value a parameter has when
+    it is not set; without them the raw names and values are used."""
+    node_title = node_title or (lambda name, entry: entry.get("label") or name)
+    value_text = value_text or (lambda name, key, value: (key.replace("_", " "), short_value(value)))
+    var_text = var_text or (lambda var, value: short_value(value))
+    default = default or (lambda name, key: None)
+    if before is None:
+        return ["New: not saved yet"]
+    lines = []
+    if before.get("label") != after.get("label"):
+        lines.append(f"Renamed: {before.get('label') or '–'} → {after.get('label') or '–'}")
+    if before.get("comment", "") != after.get("comment", ""):
+        lines.append("Comment changed")
+    old_vars, new_vars = before.get("vars", {}), after.get("vars", {})
+    for var in dict.fromkeys([*old_vars, *new_vars]):
+        if var not in old_vars:
+            lines.append(f"New variable {var} = {var_text(var, new_vars[var])}")
+        elif var not in new_vars:
+            lines.append(f"Variable {var} removed")
+        elif old_vars[var] != new_vars[var]:
+            lines.append(f"{var}: {var_text(var, old_vars[var])} → {var_text(var, new_vars[var])}")
+    old_nodes, new_nodes = before.get("nodes", {}), after.get("nodes", {})
+    moved = False
+    for name in dict.fromkeys([*old_nodes, *new_nodes]):
+        if name not in old_nodes:
+            lines.append(f"Added {node_title(name, new_nodes[name])}")
+            continue
+        if name not in new_nodes:
+            lines.append(f"Removed {node_title(name, old_nodes[name])}")
+            continue
+        old, new = old_nodes[name], new_nodes[name]
+        title = node_title(name, new)
+        old_params, new_params = old.get("params", {}), new.get("params", {})
+        for key in dict.fromkeys([*old_params, *new_params]):
+            a = old_params[key] if key in old_params else default(name, key)
+            b = new_params[key] if key in new_params else default(name, key)
+            if a == b:
+                continue
+            label, shown_b = value_text(name, key, b)
+            if is_var(b):
+                lines.append(f"{title} · {label}: bound to {b['var']}")
+            elif is_var(a):
+                lines.append(f"{title} · {label}: unbound from {a['var']}, {shown_b}")
+            else:
+                lines.append(f"{title} · {label}: {value_text(name, key, a)[1]} → {shown_b}")
+        old_inputs, new_inputs = old.get("inputs", {}), new.get("inputs", {})
+        for key in dict.fromkeys([*old_inputs, *new_inputs]):
+            if old_inputs.get(key) != new_inputs.get(key):
+                lines.append(f"{title} · {key.replace('_', ' ')}: connected differently" if new_inputs.get(key)
+                             else f"{title} · {key.replace('_', ' ')}: disconnected")
+        if bool(old.get("off")) != bool(new.get("off")):
+            lines.append(f"{title} switched {'off' if new.get('off') else 'on'}")
+        if old.get("label") != new.get("label"):
+            lines.append(f"Renamed {node_title(name, old)} → {title}")
+        rest = lambda entry: {k: v for k, v in entry.items() if k not in ("params", "inputs", "off", "label", "pos")}
+        if rest(old) != rest(new):
+            lines.append(f"{title}: other settings")
+        moved = moved or old.get("pos") != new.get("pos")
+    if moved:
+        lines.append("Boxes moved in the graph")
+    others = lambda doc: {k: v for k, v in doc.items() if k not in ("label", "comment", "vars", "nodes", "own")}
+    if others(before) != others(after) or (not lines and before != after):
+        lines.append("Other changes")
+    return lines
+
+
+def short_value(value, room=32) -> str:
+    """A JSON value in a few characters (a list of picked points is long)."""
+    if isinstance(value, float):
+        text = f"{value:.6g}"
+    elif isinstance(value, str):
+        text = value
+    else:
+        text = json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= room else text[:room - 1] + "…"
