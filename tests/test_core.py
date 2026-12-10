@@ -552,3 +552,12 @@ def test_list_parameters_refuse_nan_and_huge_ranges():
                   lambda: P.Range("r", unit="m", display="cm-1").from_text("0 - 100")):
         with pytest.raises(ValueError):
             check()
+
+
+def test_cli_init_help_makes_no_folder(tmp_path, monkeypatch, capsys):
+    from tesselab.cli import main
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        main(["init", "--help"])
+    assert not (tmp_path / "--help").exists()
+    assert main(["--modules"]) == 2

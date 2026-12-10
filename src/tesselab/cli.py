@@ -21,6 +21,9 @@ def main(argv=None):
     extra = []
     while "--modules" in argv:
         i = argv.index("--modules")
+        if i + 1 == len(argv):
+            print("tesselab: --modules needs a folder", file=sys.stderr)
+            return 2
         extra.append(os.path.expanduser(argv[i + 1]))
         del argv[i:i + 2]
     command = argv[0] if argv else None
@@ -72,8 +75,11 @@ def main(argv=None):
         print(f"Wrote {pdf} and its JSON")
         return 0
     if command == "init":
+        parser = argparse.ArgumentParser(prog="tesselab init")
+        parser.add_argument("folder", nargs="?", default=".")
+        args = parser.parse_args(argv[1:])  # (--help prints the usage instead of making a folder named --help)
         from tesselab.project import Project
-        project = Project.create(argv[1] if len(argv) > 1 else ".")
+        project = Project.create(args.folder)
         print(f"{project.root} is a Tesselab project now.")
         return 0
     if command == "modules":
