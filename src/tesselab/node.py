@@ -106,7 +106,10 @@ class Result:
         def find(name):
             if name is None:
                 return None
-            sources = [outputs[self.output]] if self.output in (outputs or {}) else (outputs or {}).values()
+            if self.output is not None:  # a named output only: never a variable of the same name elsewhere
+                sources = [outputs[self.output]] if self.output in (outputs or {}) else []
+            else:
+                sources = (outputs or {}).values()
             for dataset in sources:
                 if hasattr(dataset, "variables") and name in dataset.variables:
                     value = dataset[name]

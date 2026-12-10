@@ -160,7 +160,7 @@ def code_hash(folder) -> str:
     digest = hashlib.sha256()
     for _, paths in code_files(folder):
         for path in paths:
-            digest.update(os.path.relpath(path, folder).encode())
+            digest.update(os.path.relpath(path, folder).replace(os.sep, "/").encode())  # the same on every OS
             with open(path, "rb") as f:
                 digest.update(f.read())
     return digest.hexdigest()[:16]
@@ -365,5 +365,5 @@ def load_node_class(folder, module_id, class_spec):
 
 
 def read_template(module, template) -> dict:
-    with open(os.path.join(module.folder, template.file)) as f:
+    with open(os.path.join(module.folder, template.file), encoding="utf-8") as f:
         return json.load(f)
