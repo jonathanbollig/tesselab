@@ -32,15 +32,21 @@ def is_known(unit: str, display: str) -> bool:
     return factor(unit, display) is not None or (unit, display) in NONLINEAR
 
 
+def _over(a, b) -> float:
+    """a / b for numbers; 0 gives infinity (as numpy does for arrays), which the parameters then refuse with a
+    message instead of a ZeroDivisionError."""
+    return a / b if b else float("inf")
+
+
 def to_display(value, unit: str, display: str):
     """value (stored unit) -> the display unit. Arrays stay arrays, numbers stay numbers."""
     f = factor(unit, display)
     if f is not None:
         return value * f if f != 1.0 else value
     if (unit, display) == ("m", "cm-1"):
-        return 1 / (np.asarray(value) * 100) if np.ndim(value) else 1 / (value * 100)
+        return 1 / (np.asarray(value) * 100) if np.ndim(value) else _over(1, value * 100)
     if (unit, display) == ("m", "eV"):
-        return HC_EV_M / np.asarray(value) if np.ndim(value) else HC_EV_M / value
+        return HC_EV_M / np.asarray(value) if np.ndim(value) else _over(HC_EV_M, value)
     raise ValueError(f"Unknown display unit {display!r} for values in {unit!r}.")
 
 
@@ -50,9 +56,9 @@ def from_display(value, unit: str, display: str):
     if f is not None:
         return value / f if f != 1.0 else value
     if (unit, display) == ("m", "cm-1"):
-        return 1 / (np.asarray(value) * 100) if np.ndim(value) else 1 / (value * 100)
+        return 1 / (np.asarray(value) * 100) if np.ndim(value) else _over(1, value * 100)
     if (unit, display) == ("m", "eV"):
-        return HC_EV_M / np.asarray(value) if np.ndim(value) else HC_EV_M / value
+        return HC_EV_M / np.asarray(value) if np.ndim(value) else _over(HC_EV_M, value)
     raise ValueError(f"Unknown display unit {display!r} for values in {unit!r}.")
 
 

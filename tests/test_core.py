@@ -544,3 +544,11 @@ def test_a_folder_pattern_and_export_names(tmp_path):
     assert _matches(str(tmp_path), "powers/", {}) and not _matches(str(tmp_path), "notes/", {})
     assert _matches(str(tmp_path), "notes", {})
     assert file_name("../../x/y") == "_.._x_y" and file_name("5_UC@2") == "5_UC@2" and file_name("..") == "analysis"
+
+
+def test_list_parameters_refuse_nan_and_huge_ranges():
+    for check in (lambda: P.Range("r").check([float("nan"), 1]), lambda: P.Floats("f").check([1, float("inf")]),
+                  lambda: P.Points("p").check([[0, float("nan")]]), lambda: P.Ints("i").from_text("0-1000000000"),
+                  lambda: P.Range("r", unit="m", display="cm-1").from_text("0 - 100")):
+        with pytest.raises(ValueError):
+            check()

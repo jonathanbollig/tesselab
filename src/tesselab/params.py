@@ -10,6 +10,7 @@ Every type turns a value into its JSON form and back (check), and into text for 
 The JSON forms are part of the frozen protocol: see the reference in AGENTS.md.
 """
 import copy
+import math
 import re
 
 from tesselab import units
@@ -221,6 +222,13 @@ class Paths(Param):
         return self.check(parts[0] if len(parts) == 1 and any(c in parts[0] for c in "*?[") else parts)
 
 
+def _finite(name, numbers):
+    """The numbers, or a ValueError for NaN and infinity (they cannot be saved: JSON has no such numbers)."""
+    if not all(math.isfinite(x) for x in numbers):
+        raise ValueError(f"{name}: NaN and infinity cannot be saved.")
+    return numbers
+
+
 def _parse_range(name, text):
     match = RANGE.match(text)
     if not match:
@@ -243,7 +251,7 @@ class Range(Param):
             start, stop = (float(x) for x in value)
         except (TypeError, ValueError):
             raise ValueError(f"{self.name}: [start, stop], not {value!r}.") from None
-        return [min(start, stop), max(start, stop)]
+        return _finite(self.name, [min(start, stop), max(start, stop)])
 
     def to_text(self, value):
         if value is None:
@@ -291,9 +299,10 @@ class Floats(Param):
 
     def _check(self, value):
         try:
-            return [float(x) for x in value]
+            numbers = [float(x) for x in value]
         except (TypeError, ValueError):
             raise ValueError(f"{self.name}: a list of numbers, not {value!r}.") from None
+        return _finite(self.name, numbers)
 
     def to_text(self, value):
         return ", ".join(_format_number(units.to_display(x, self.unit, self.display)) for x in value or [])
@@ -304,6 +313,9 @@ class Floats(Param):
         except ValueError:
             raise ValueError(f"{self.name}: numbers separated by commas, not {text!r}.") from None
         return self.check([units.from_display(x, self.unit, self.display) for x in shown])
+
+
+MAX_INTS = 1_000_000  # the most numbers one range typed into an Ints field may hold
 
 
 class Ints(Param):
@@ -335,6 +347,8 @@ class Ints(Param):
             if not part:
                 continue
             match = re.fullmatch(r"(-?\d+)\s*-\s*(-?\d+)", part)
+            if match and int(match.group(2)) - int(match.group(1)) > MAX_INTS:  # a typo must not fill the memory
+                raise ValueError(f"{self.name}: {part!r} holds more than {MAX_INTS} numbers.")
             try:
                 numbers.extend(range(int(match.group(1)), int(match.group(2)) + 1) if match else [int(part)])
             except ValueError:
@@ -351,9 +365,11 @@ class Points(Param):
 
     def _check(self, value):
         try:
-            return [[float(x), float(y)] for x, y in value]
+            points = [[float(x), float(y)] for x, y in value]
         except (TypeError, ValueError):
             raise ValueError(f"{self.name}: a list of [x, y], not {value!r}.") from None
+        _finite(self.name, [v for point in points for v in point])
+        return points
 
     def to_text(self, value):
         return "; ".join(f"{_format_number(x)} {_format_number(y)}" for x, y in value or [])
