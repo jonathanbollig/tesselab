@@ -1,11 +1,10 @@
 """
 The command line:
 
-    tesselab [path]                       the window (a project folder, an analysis file or a saved window)
+    tesselab [path]                       the window (a data folder, an analysis file or a saved view)
     tesselab check <module folder>        check a module on its sample data (see check.py)
     tesselab new module <folder>          a new, working minimal module to start from
-    tesselab export <analysis.json> [-o out.pdf]   PDF + JSON of an analysis, without a window
-    tesselab init <folder>                make a folder a project
+    tesselab export <analysis file> [-o out.pdf]   PDF + JSON of an analysis, without a window
     tesselab modules                      list the modules Tesselab finds
     tesselab desktop [--remove]           an entry in the app menu (Linux), see desktop.py
     tesselab --help | --version
@@ -75,30 +74,22 @@ def main(argv=None):
             return 1
         print(f"Wrote {pdf} and its JSON")
         return 0
-    if command == "init":
-        parser = argparse.ArgumentParser(prog="tesselab init")
-        parser.add_argument("folder", nargs="?", default=".")
-        args = parser.parse_args(argv[1:])  # (--help prints the usage instead of making a folder named --help)
-        from tesselab.project import Project
-        project = Project.create(args.folder)
-        print(f"{project.root} is a Tesselab project now.")
-        return 0
     if command == "modules":
         from tesselab.modules import Registry
-        from tesselab.project import find_root, trust_state
-        root = find_root(os.getcwd())
-        registry = Registry(root, extra=extra, trusted=bool(root) and trust_state(root) == "trusted")
+        registry = Registry(extra=extra)
         for module in sorted(registry.modules.values(), key=lambda m: m.name):
             state = "ok" if module.available else "; ".join(module.problems)
             print(f"{module.id} {module.version} ({module.source}, {state})\n    {module.folder}")
             for node in module.nodes.values():
                 print(f"    node {node.full_id}")
-            for template in module.templates.values():
-                print(f"    template {template.full_id}: {template.name}")
+            for procedure in module.procedures.values():
+                print(f"    procedure {procedure.full_id}: {procedure.name}")
+        for procedure in registry.procedures().values():
+            if procedure.user:
+                print(f"(your own) procedure {procedure.full_id}: {procedure.name}, made from {procedure.based_on}"
+                      f"\n    {procedure.path}")
         for error in registry.errors:
             print(f"(not read) {error}")
-        for folder in registry.untrusted:
-            print(f"(project not trusted, not used) {folder}")
         return 0
     if command == "desktop":
         parser = argparse.ArgumentParser(prog="tesselab desktop", description="An entry in the app menu (Linux).")

@@ -1,36 +1,45 @@
 """
-Analyses: a graph of node instances, saved as one JSON file in <project>/tesselab/analyses/.
+Analyses: one experiment worked through one procedure. In memory an analysis is one document, a graph of node
+instances with their values:
 
-    {"tesselab": 1, "label": "5_UC@2", "comment": "", "vars": {"lambda": 2.6e-7},
+    {"tesselab": 2, "label": "5_UC@2", "comment": "", "vars": {"lambda": 2.6e-7},
      "nodes": {"qy": {"node": "<module id>/<node id>", "version": "1.2.0", "schema": 3,
                       "inputs": {"spectra": "irr.spectra"},
                       "params": {"lambda_spectrum": {"var": "lambda"}, "fit_num": 5}}},
      "results": {...}, "view": {"order": [...], "open": [...]}, "provenance": {...}}
 
 An input is a source: "<instance>.<output>"; or {"from": source, "bind": {signature variable: data variable},
-"seen": fingerprint}; a link into another analysis of the project is "analyses/<file>.json#<instance>.<output>"
-(its "seen" is the fingerprint of that result when this file was last saved, see engine.py); an input with
+"seen": fingerprint}; a link into another analysis is "<path of its file, relative to this file's folder>#<instance>.
+<output>" (its "seen" is the fingerprint of that result when this file was last saved, see engine.py); an input with
 many=True takes a list of sources. A parameter is a value or {"var": name}, an analysis variable. A node may have a
-"pos": [x, y], its place in the graph window (grid units).
-The graph has no cycles, also not through links to other analyses. Fields Tesselab does not know are kept.
+"pos": [x, y], its place in the graph window (grid units). The graph has no cycles, also not through links to other
+analyses. Fields Tesselab does not know are kept.
 
-The graph can live in a file of its own, shared by many analyses (graph.py): the analysis file then names it
-("graph": "../graphs/x.json") and keeps only its sample. In memory such an analysis is whole as well (doc as above,
-plus doc["own"]: the parameters it sets itself); Analysis.graph is the shared Graph, Analysis.base the graph the
-document was last merged with. push_graph() hands an edit's graph part to the Graph, pull_graph() takes the Graph's
-changes (made in another analysis) over.
+The analysis file lies next to the data (procedures.analysis_path) and holds only what the procedure does not:
+
+    {"tesselab": 2, "procedure": "<module id>/<procedure id>", "procedure_version": "0.3.0",
+     "label": ..., "params": {node: {parameter: value}}, "vars": {...}, "inputs": {node: {input: link}},
+     "results": ..., "view": ..., "graph": {...}}
+
+params are the analysis's own values (graph.py: filled in from the data or changed by the user); "graph" is there
+only when the analysis's graph differs from the procedure's (an edited procedure, or moved boxes). An analysis
+without a procedure keeps its whole graph there. Analysis.base is the graph the document was merged with: the
+procedure's, or the one from the file.
+
+The procedure's version is the module's (a user's procedure: its own count). A file saved with another version than
+the one installed now opens with the installed procedure: its steps and default values are the new ones (unless the
+file keeps its own steps), so its results may change; Analysis.version_change says so, and the window asks before
+it opens such a file. Saving writes the installed version.
 """
 import json
 import os
 import re
 
-from tesselab.graph import Graph, GraphError, clone, is_var, merge, split
+from tesselab.graph import clone, is_var, merge, normal, split
 
-FORMAT = 1
+FORMAT = 2
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-
-_NONE = object()
 
 
 class AnalysisError(ValueError):
@@ -89,14 +98,18 @@ def sources_of(value) -> list[Source]:
 
 
 class Analysis:
-    def __init__(self, doc=None, path=None, graph=None):
+    def __init__(self, doc=None, path=None, base=None, procedure=None):
+        """base: the graph the document was merged with (graph.split takes the sample apart from it), None for an
+        analysis without a procedure. procedure: {"id", "version", "graph"}: the procedure it was made from, its
+        version then, and the procedure's graph as installed now (None if it is not installed)."""
         self.doc = doc if doc is not None else new_doc("New analysis")
         self.path = os.path.abspath(path) if path else None
-        self.graph = graph  # a shared graph file (Graph), or None: the graph is in this file
-        self.base = clone(graph.doc) if graph else None
-        if graph is not None:
+        self.base = normal(base) if base is not None else None
+        self.procedure = procedure
+        if base is not None:
             self.doc.setdefault("own", {})
-        self.doc.setdefault("tesselab", FORMAT)
+        written = self.doc.get("tesselab", FORMAT)
+        self.doc["tesselab"] = max(written, FORMAT)
         self.doc.setdefault("label", "")
         self.doc.setdefault("comment", "")
         self.doc.setdefault("vars", {})
@@ -105,95 +118,103 @@ class Analysis:
         view = self.doc.setdefault("view", {})
         view.setdefault("order", list(self.doc["nodes"]))
         view.setdefault("open", [])
-        if self.doc["tesselab"] > FORMAT:
-            self.read_only = True  # written by a newer Tesselab: shown, not saved over
-        else:
-            self.read_only = False
+        self.read_only = written > FORMAT  # written by a newer Tesselab: shown, not saved over
         self.disk_stamp = _stamp(self.path)  # the file as read or last saved (changed_on_disk)
 
     # --- files -------------------------------------------------------------------------------------------------
     @classmethod
-    def load(cls, path, graphs=None) -> "Analysis":
-        """graphs: a GraphStore (the window's), so that open analyses share their graph file; without one the graph
-        file is read for this analysis alone."""
+    def load(cls, path, registry=None) -> "Analysis":
+        """Read an analysis file. registry: the modules, for the procedure the file names (needed unless the file
+        holds its whole graph)."""
         with open(path, encoding="utf-8") as f:
             try:
                 doc = json.load(f)
             except json.JSONDecodeError as error:
                 raise AnalysisError(f"{path}: not a valid analysis file ({error}).") from None
-        if not isinstance(doc, dict) or ("nodes" not in doc and "graph" not in doc):
-            raise AnalysisError(f"{path}: not an analysis file (no 'nodes').")
-        if "graph" not in doc:
+        if not isinstance(doc, dict):
+            raise AnalysisError(f"{path}: not an analysis file.")
+        if "nodes" in doc:  # a whole document (written by hand, or by Tesselab before procedures)
             return cls(doc, path)
-        graph_path = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), doc["graph"]))
-        try:
-            graph = graphs.get(graph_path) if graphs is not None else Graph.load(graph_path)
-        except GraphError as error:
-            raise AnalysisError(f"{path}: {error}") from None
-        analysis = cls(merge(graph.doc, doc), path, graph)
-        analysis.read_only = analysis.read_only or graph.read_only
-        return analysis
+        if isinstance(doc.get("graph"), str):
+            raise AnalysisError(f"{path} was made by an older Tesselab that kept graphs in graph files; it cannot "
+                                f"be read any more. Open the experiment again to make a new analysis.")
+        if "graph" not in doc and "procedure" not in doc:
+            raise AnalysisError(f"{path}: not an analysis file (no procedure and no graph).")
+        procedure = None
+        if doc.get("procedure"):
+            from tesselab.procedures import installed_graph, installed_version
+            saved = str(doc.get("procedure_version", ""))
+            procedure = {"id": doc["procedure"], "saved_version": saved,
+                         "version": installed_version(registry, doc["procedure"]) or saved,
+                         "graph": installed_graph(registry, doc["procedure"])}
+            if "graph" not in doc and procedure["graph"] is None:
+                raise AnalysisError(f"{path}: the procedure {doc['procedure']} is not installed.")
+        base = doc.get("graph") if "graph" in doc else procedure["graph"]
+        sample = {k: v for k, v in doc.items() if k not in ("graph", "procedure", "procedure_version")}
+        whole = merge(base, sample)
+        if procedure is None:  # no procedure: the file holds the whole graph, there are no own values
+            whole.pop("own", None)
+            return cls(whole, path)
+        return cls(whole, path, base, procedure)
+
+    @property
+    def version_change(self):
+        """(version saved, version installed) when the file was saved with another version of its procedure."""
+        if not self.procedure:
+            return None
+        saved, now = self.procedure.get("saved_version"), self.procedure["version"]
+        return (saved, now) if saved and now and saved != now else None
+
+    def file_doc(self) -> dict:
+        """What the analysis file holds (see the module's docstring)."""
+        graph, sample = split(self.doc, self.base)
+        doc = {"tesselab": FORMAT}
+        if self.procedure:
+            doc["procedure"], doc["procedure_version"] = self.procedure["id"], self.procedure["version"]
+        doc.update(sample)
+        if self.procedure is None or self.procedure.get("graph") is None or graph != normal(self.procedure["graph"]):
+            doc["graph"] = graph
+        return doc
 
     def save(self, path=None):
-        """Write the analysis file, and its graph file when the graph has unsaved changes."""
         path = os.path.abspath(path or self.path)
         if self.read_only:
             raise AnalysisError(f"{path} was written by a newer Tesselab and is shown read-only.")
-        if self.graph is None:
-            write_json(path, self.doc)
-        else:
-            self.push_graph()
-            if self.graph.is_dirty() or not os.path.exists(self.graph.path):
-                self.graph.save()
-            sample = split(self.doc, self.base)[1]
-            sample["graph"] = self.graph_ref(path)
-            write_json(path, sample)
+        write_json(path, self.file_doc())
+        if self.procedure:
+            self.procedure["saved_version"] = self.procedure["version"]
         self.path = path
         self.disk_stamp = _stamp(path)
 
-    def graph_ref(self, path=None) -> str:
-        """How the analysis file names its graph file: relative to the analysis file's folder."""
-        folder = os.path.dirname(os.path.abspath(path or self.path))
-        return os.path.relpath(self.graph.path, folder).replace("\\", "/")
-
     def changed_on_disk(self) -> bool:
-        """Whether the file (or its graph file) was changed by someone else (another window, a sync client) since it
-        was read or last saved here: saving would overwrite that."""
-        mine = self.path is not None and _stamp(self.path) not in (None, self.disk_stamp)
-        return mine or (self.graph is not None and self.graph.changed_on_disk())
+        """Whether the file was changed by someone else (another window, a sync client) since it was read or last
+        saved here: saving would overwrite that."""
+        return self.path is not None and _stamp(self.path) not in (None, self.disk_stamp)
 
-    # --- the shared graph --------------------------------------------------------------------------------------
-    def push_graph(self) -> bool:
-        """Hand the graph part of this analysis to its Graph (after an edit here); True if the graph changed (the
-        other open analyses using it then pull_graph())."""
-        if self.graph is None:
+    # --- the procedure ------------------------------------------------------------------------------------------
+    @property
+    def edited(self) -> bool:
+        """Whether the steps differ from the procedure's (nodes, connections, bindings, variables), not counting
+        positions, labels and values: an edited procedure, which the user may save as a procedure of their own."""
+        if not self.procedure or self.procedure.get("graph") is None:
             return False
-        graph, _ = split(self.doc, self.base)
-        changed = graph != self.graph.doc
-        self.graph.doc = graph
-        self.base = clone(graph)
-        return changed
+        return shape(split(self.doc, self.base)[0]) != shape(self.procedure["graph"])
 
-    def pull_graph(self):
-        """Take over the Graph's changes, made in another analysis: this analysis keeps its sample."""
-        if self.graph is None or self.base == self.graph.doc:
-            return
-        _, sample = split(self.doc, self.base)
-        self.doc = merge(self.graph.doc, sample)
-        self.base = clone(self.graph.doc)
+    def procedure_graph(self) -> dict:
+        """The graph this analysis's steps make now (to save as a procedure): every value the procedure itself
+        had, the analysis's own values (from its data) left out."""
+        return split(self.doc, self.base)[0]
 
     def state(self):
-        """What makes this analysis unsaved when it changes: its content, or with a graph file its sample (the
-        graph's own changes count through Graph.is_dirty)."""
-        content = self.content()
-        return content if self.graph is None else split(content, self.base)[1]
+        """What makes this analysis unsaved when it changes."""
+        return self.content()
 
     def is_own(self, name, key) -> bool:
-        """Whether the analysis sets this parameter itself (always without a graph file)."""
-        return self.graph is None or key in self.doc.get("own", {}).get(name, [])
+        """Whether the analysis sets this parameter itself (always without a procedure)."""
+        return self.base is None or key in self.doc.get("own", {}).get(name, [])
 
     def set_own(self, name, key, own=True):
-        if self.graph is None:
+        if self.base is None:
             return
         keys = self.doc.setdefault("own", {}).setdefault(name, [])
         if own and key not in keys:
@@ -204,45 +225,18 @@ class Analysis:
             del self.doc["own"][name]
 
     def graph_value(self, name, key):
-        """(found, value): the graph's value of a parameter (not found: the module's default applies)."""
+        """(found, value): the procedure's value of a parameter (not found: the module's default applies)."""
         params = (self.base or {}).get("nodes", {}).get(name, {}).get("params", {})
         return (key in params and not is_var(params[key])), params.get(key)
 
     def reset_param(self, name, key):
-        """The parameter takes the graph's value again."""
+        """The parameter takes the procedure's value again."""
         found, value = self.graph_value(name, key)
         self.set_own(name, key, False)
         if found:
             self.nodes[name]["params"][key] = clone(value)
         else:
             self.nodes[name].get("params", {}).pop(key, None)
-
-    def promote_param(self, name, key):
-        """This analysis's value becomes the graph's value (for every analysis that does not set its own)."""
-        value = self.nodes[name].get("params", {}).get(key)
-        if self.base is not None and name in self.base["nodes"]:
-            self.base["nodes"][name]["params"][key] = clone(value)
-        self.set_own(name, key, False)
-
-    def use_graph(self, graph, own=None):
-        """Use another graph file: a new shared one made from this analysis's graph (sharing it, or a separate copy),
-        or an existing one, whose nodes and connections then replace this analysis's. own: the parameters this
-        analysis sets itself (default: those it set so far, and every value that differs from the new graph's)."""
-        doc = clone(self.doc)
-        if own is not None:
-            doc["own"] = own
-        _, sample = split(doc, self.base)
-        for name, entry in doc["nodes"].items():  # values that differ from the new graph's stay this analysis's
-            target = graph.doc["nodes"].get(name)
-            if target is None or target.get("node") != entry.get("node"):
-                continue
-            for key, value in entry.get("params", {}).items():
-                theirs = target["params"].get(key, _NONE)
-                if not is_var(value) and not is_var(theirs) and theirs != value:
-                    sample["params"].setdefault(name, {})[key] = clone(value)
-        self.graph = graph
-        self.doc = merge(graph.doc, sample)
-        self.base = clone(graph.doc)
 
     @property
     def label(self) -> str:
@@ -273,20 +267,12 @@ class Analysis:
                 instance["inputs"][name] = without_seen(value)
         return doc
 
-    def restore(self, content, content_graph=None, graph=None):
-        """Undo/redo: put back a state from content(). With a graph file: content was taken while the graph was
-        content_graph; this analysis's sample from then is put on `graph` (the Graph's document is set to it)."""
+    def restore(self, content):
+        """Undo/redo: put back a state from content()."""
         keep = {k: v for k, v in self.doc.items() if k in ("results", "view", "provenance")}
         # the fingerprints of linked results seen at the last save stay (they are no part of the content)
         seen = {s.ref(): s.seen for _, _, s in self.links() if s.seen}
-        if self.graph is None:
-            self.doc = clone(content)
-        else:
-            _, sample = split(content, content_graph)
-            self.graph.doc = clone(graph)
-            self.doc = merge(graph, sample)
-            self.base = clone(graph)
-            keep["view"] = dict(keep.get("view", {}), order=self.doc["view"]["order"])
+        self.doc = clone(content)
         self.doc.update(keep)
         for name, key, source in self.links():
             if source.ref() in seen:
@@ -403,6 +389,15 @@ class Analysis:
                 for source in sources if source.file]
 
 
+def shape(graph) -> tuple:
+    """What a graph's steps are, without positions, labels and values (Analysis.edited)."""
+    graph = normal(graph)
+    nodes = {name: {"node": e.get("node"), "inputs": e.get("inputs", {}), "off": e.get("off", False),
+                    "bound": {k: v for k, v in e.get("params", {}).items() if is_var(v)}}
+             for name, e in graph["nodes"].items()}
+    return nodes, sorted(graph["vars"])
+
+
 def new_doc(label) -> dict:
     return {"tesselab": FORMAT, "label": label, "comment": "", "vars": {}, "nodes": {}, "results": {},
             "view": {"order": [], "open": []}}
@@ -434,7 +429,7 @@ def write_json(path, doc):
 
 
 def instantiate(template, values) -> dict:
-    """A template (an analysis document with {placeholders}) with the placeholders filled in. A string that is only
+    """A procedure's document (an analysis document with {placeholders}) with the placeholders filled in. A string that is only
     a placeholder takes the value with its type (a list, a number, None); inside a longer string it is formatted."""
     def fill(item):
         if isinstance(item, str):

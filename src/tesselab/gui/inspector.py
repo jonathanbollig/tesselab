@@ -2,13 +2,11 @@
 The inspector beside the graph (graph_view.py): what is selected there. One node: its status and messages, buttons
 (show in the main window, run, its actions; a view: switch it off or on), its inputs (where each comes from, the
 choices that fit, and which variable of the source to use where several fit), its parameters (the same form as in the
-card; with a shared graph file the analysis's own values are marked) and, for a reader or compute node, a preview of
+card; made from a procedure, the analysis's own values are marked) and, for a reader or compute node, a preview of
 its outputs (preview.py: drawn from the data's shape, for checking; the views are what the analysis shows). A
-variable: its value and the parameters bound to it. Nothing: the analysis's graph file (shared or not) and its
-variables. Every edit goes through the AnalysisCard.
+variable: its value and the parameters bound to it. Nothing: the procedure the analysis comes from and its variables. Every edit goes through the AnalysisCard.
 """
 import json
-import os
 
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtCore import Qt
@@ -173,13 +171,13 @@ class Inspector(QtWidgets.QScrollArea):
         if cls.params:
             _section(layout, "Parameters")
             self.form = ParamForm(cls.params, self.analysis.nodes[name].get("params", {}), self.analysis.vars,
-                                  card.project_root, advanced=card.window.advanced)
+                                  card.base_folder, advanced=card.window.advanced)
             card.connect_form(self.form, name)
             layout.addWidget(self.form)
-            if self.analysis.graph is not None:
+            if self.analysis.base is not None:
                 layout.addWidget(_label(f"<span style='color:{theme.current()['accent']}'>•</span> this analysis's "
-                                        f"own value; the others are the graph's (right-click a label to change "
-                                        f"that)."))
+                                        f"own value (from its data, or changed here); the others are the procedure's "
+                                        f"(right-click a label to take the procedure's value)."))
         if node_kind(cls) != "view" and cls.output_names():
             self._preview_section(layout, name)
 
@@ -393,7 +391,7 @@ class Inspector(QtWidgets.QScrollArea):
         layout.addWidget(_label(f"Variable {var}", "heading"))
         layout.addWidget(_label("An analysis variable: every parameter bound to it takes its value, so one cursor "
                                 "moves all of them. Its value is this analysis's own; which parameters follow it "
-                                "belongs to the graph.", "field"))
+                                "belongs to the steps.", "field"))
         _section(layout, "Value")
         self._var_row(layout, var)
         buttons = QtWidgets.QHBoxLayout()
@@ -421,28 +419,20 @@ class Inspector(QtWidgets.QScrollArea):
         layout.addWidget(_label(analysis.label, "heading"))
         if analysis.doc.get("comment"):
             layout.addWidget(_label(analysis.doc["comment"], "comment"))
-        _section(layout, "Graph file")
-        graph = analysis.graph
-        if graph is None:
-            layout.addWidget(_label("The graph is saved in the analysis file, for this analysis alone.", "field"))
-            buttons = (("Share it in a file of its own…", self.card.share_graph),
-                       ("Use a graph file…", self.card.choose_graph_file))
-        else:
-            others = [a.label for a in self.card.engine.sharing(analysis)]
-            text = (f"{os.path.basename(graph.path)}: the analyses that use it share its nodes, connections and "
-                    f"values; values set here (marked •) are this analysis's own.")
-            if others:
-                text += f" Open now and sharing it: {', '.join(others)}."
-            layout.addWidget(_label(text, "field"))
-            buttons = (("Use a separate copy…", self.card.share_graph),
-                       ("Use another graph file…", self.card.choose_graph_file))
-        row = QtWidgets.QHBoxLayout()
-        for text, slot in buttons:
-            button = QtWidgets.QPushButton(text)
-            button.clicked.connect(slot)
+        _section(layout, "Procedure")
+        from tesselab.gui.graph_view import procedure_text
+        text = procedure_text(self.card)
+        if analysis.edited:
+            text += ". The steps differ from the procedure's: save them as a procedure of your own to work other " \
+                    "experiments through them."
+        layout.addWidget(_label(text[0].upper() + text[1:], "field"))
+        if analysis.procedure:
+            row = QtWidgets.QHBoxLayout()
+            button = QtWidgets.QPushButton("Save as procedure…")
+            button.clicked.connect(self.card.save_procedure)
             row.addWidget(button)
-        row.addStretch()
-        layout.addLayout(row)
+            row.addStretch()
+            layout.addLayout(row)
         _section(layout, "Variables")
         if not analysis.vars:
             layout.addWidget(_label("None yet. Right-click a node → Bind to a variable, or empty space → New variable "

@@ -1,15 +1,18 @@
 """
-Modules: installed folders of Python code that supply nodes and templates.
+Modules: installed folders of Python code that supply nodes and procedures.
 
 A module is a folder with a manifest, module.toml (see AGENTS.md), and the files it names. Tesselab finds modules in
 these places, in this order; the first module with a given id wins:
 
-1. the project: <project>/tesselab/modules/<folder>/ (archived copies; their code came with the folder, so the user
-   is asked once per project whether to run it, see project.py)
-2. the user's module folder (platformdirs: ~/.local/share/tesselab/modules on Linux), where modules are built
-3. the modules that come with Tesselab (tesselab/builtin_modules)
-4. installed packages that register a module folder under the entry point group "tesselab.modules"
-5. extra folders given on the command line or in the environment variable TESSELAB_MODULE_PATH (os.pathsep-separated)
+1. the user's module folder (platformdirs: ~/.local/share/tesselab/modules on Linux), where modules are built
+2. the modules that come with Tesselab (tesselab/builtin_modules)
+3. installed packages that register a module folder under the entry point group "tesselab.modules"
+4. extra folders given on the command line or in the environment variable TESSELAB_MODULE_PATH (os.pathsep-separated)
+
+A procedure is what a user picks to work through an experiment: the steps (nodes and their connections) that turn one
+experiment's data into plots and results. Modules ship procedures ([[procedures]] in the manifest); a user saves
+their own (an edited procedure) in ~/.local/share/tesselab/procedures/ (user_procedure_folder), as a JSON file that
+names the procedure it was made from, whose module recognizes and fills in the data.
 
 Manifests are read without importing any module code; a node class is imported on first use. Each module folder is
 imported as a package of its own (tesselab_modules.<id>), so its files can import each other with relative imports
@@ -36,6 +39,10 @@ def user_module_folder() -> str:
     return os.path.join(platformdirs.user_data_dir("tesselab", appauthor=False), "modules")
 
 
+def user_procedure_folder() -> str:
+    return os.path.join(platformdirs.user_data_dir("tesselab", appauthor=False), "procedures")
+
+
 class ManifestError(ValueError):
     pass
 
@@ -51,19 +58,38 @@ class NodeInfo:
         return f"{self.module.id}/{self.id}"
 
 
-class TemplateInfo:
-    """A ready-made analysis graph: file (JSON with {placeholders}), recognize (globs that a data folder must match:
-    all = every pattern matches a file, any = at least one does), detect: "file.py:function" (optional, a closer look:
-    function(folder) -> bool), fill: "file.py:function" (optional, function(folder, project_folder) -> dict of
-    placeholder values; default: folder, name)."""
+class ProcedureInfo:
+    """A procedure: file (an analysis graph in JSON with {placeholders}), experiment ("folder": an experiment is a
+    data folder, the default; "file": a single data file), recognize (globs that the experiment must match: for a
+    folder, relative to it, all = every pattern matches a file, any = at least one does; for a file, against its
+    name), detect: "file.py:function" (optional, a closer look: function(path) -> bool), fill: "file.py:function"
+    (optional, function(path, folder) -> dict of placeholder values, paths written relative to `folder`, where the
+    analysis file lies; default: name, folder, file).
 
-    def __init__(self, module, id, name, file, recognize=None, detect=None, fill=None, help=""):
+    A user's own procedure (user=True) is read from its own JSON file (path) and borrows recognize, detect and fill
+    from the procedure it was made from (based_on)."""
+
+    def __init__(self, module, id, name, file, recognize=None, detect=None, fill=None, help="", experiment="folder",
+                 path=None, user=False, based_on=None):
         self.module, self.id, self.name, self.file = module, id, name, file
         self.recognize, self.detect, self.fill, self.help = recognize or {}, detect, fill, help
+        self.experiment, self.user, self.based_on = experiment, user, based_on
+        self.path = path or (os.path.join(module.folder, file) if module is not None else file)
 
     @property
     def full_id(self):
-        return f"{self.module.id}/{self.id}"
+        return f"user/{self.id}" if self.user else f"{self.module.id}/{self.id}"
+
+    @property
+    def version(self) -> str:
+        """The version saved analyses record: the module's (a user's procedure: its own file's 'version')."""
+        if self.user:
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    return str(json.load(f).get("version", "1"))
+            except (OSError, ValueError, AttributeError):
+                return "1"
+        return self.module.version
 
 
 class ModuleInfo:
@@ -91,14 +117,19 @@ class ModuleInfo:
             if entry["id"] in self.nodes:
                 raise ManifestError(f"{folder}: node id {entry['id']!r} twice.")
             self.nodes[entry["id"]] = NodeInfo(self, entry["id"], entry["class"], entry.get("files", []))
-        self.templates = {}
-        for entry in manifest.get("templates", []):
+        if "templates" in manifest:
+            raise ManifestError(f"{folder}: [[templates]] are called [[procedures]] now.")
+        self.procedures = {}
+        for entry in manifest.get("procedures", []):
             for key in ("id", "name", "file"):
                 if key not in entry:
-                    raise ManifestError(f"{folder}: every [[templates]] needs {key}.")
-            self.templates[entry["id"]] = TemplateInfo(self, entry["id"], entry["name"], entry["file"],
-                                                       entry.get("recognize"), entry.get("detect"),
-                                                       entry.get("fill"), entry.get("help", ""))
+                    raise ManifestError(f"{folder}: every [[procedures]] needs {key}.")
+            if entry.get("experiment", "folder") not in ("folder", "file"):
+                raise ManifestError(f"{folder}: procedure {entry['id']!r}: experiment is 'folder' or 'file'.")
+            self.procedures[entry["id"]] = ProcedureInfo(self, entry["id"], entry["name"], entry["file"],
+                                                         entry.get("recognize"), entry.get("detect"),
+                                                         entry.get("fill"), entry.get("help", ""),
+                                                         entry.get("experiment", "folder"))
         self.problems = []  # why it cannot be used (api too new, missing packages, wrong platform)
         if not isinstance(self.api, int) or self.api > API_VERSION:
             self.problems.append(f"written for protocol api {self.api}; this Tesselab knows api {API_VERSION}")
@@ -212,16 +243,14 @@ def _entry_point_folders():
 
 
 class Registry:
-    """The modules Tesselab knows. project: a project folder (its tesselab/modules are used only if trusted, which
-    is never the default: a project someone sent must not run its code unasked); extra: more folders to search (each
-    a module folder or a folder of module folders)."""
+    """The modules Tesselab knows. extra: more folders to search (each a module folder or a folder of module
+    folders)."""
 
-    def __init__(self, project=None, extra=(), trusted=False, user=True, builtin=True, entry_points=True):
-        self.project, self.extra, self.trusted = project, list(extra), trusted
+    def __init__(self, extra=(), user=True, builtin=True, entry_points=True):
+        self.extra = list(extra)
         self.use_user, self.use_builtin, self.use_entry_points = user, builtin, entry_points
         self.modules: dict[str, ModuleInfo] = {}
         self.errors: list[str] = []  # manifests that could not be read
-        self.untrusted: list[str] = []  # project module folders not loaded (not trusted)
         self._classes = {}
         self.scan()
 
@@ -229,8 +258,6 @@ class Registry:
         """The folders searched for modules, in order, except installed packages: [(folder, source)], each a module
         folder or a folder of module folders. The window watches them (a module added or changed)."""
         found = []
-        if self.project and self.trusted:
-            found.append((os.path.join(self.project, "tesselab", "modules"), "project"))
         if self.use_user:
             found.append((user_module_folder(), "user"))
         if self.use_builtin:
@@ -240,8 +267,6 @@ class Registry:
         return found
 
     def sources(self):
-        if self.project and not self.trusted:
-            self.untrusted = module_folders(os.path.join(self.project, "tesselab", "modules"))
         found = [(f, source) for base, source in self.bases() for f in module_folders(base)]
         if self.use_entry_points:  # after the built-in modules, before the extra folders
             at = next((i for i, (_, source) in enumerate(found) if source == "extra"), len(found))
@@ -304,13 +329,25 @@ class Registry:
             self._classes[full_id] = load_node_class(info.module.folder, info.module.id, info.class_spec)
         return self._classes[full_id]
 
-    def templates(self):
-        return {t.full_id: t for module in self.modules.values() if module.available
-                for t in module.templates.values()}
+    def procedures(self) -> dict:
+        """{full id: ProcedureInfo}: the procedures of the available modules, then the user's own (those whose
+        procedure of origin is available)."""
+        found = {p.full_id: p for module in self.modules.values() if module.available
+                 for p in module.procedures.values()}
+        if self.use_user:
+            for p in user_procedures(found):
+                found[p.full_id] = p
+        return found
 
-    def template(self, full_id) -> TemplateInfo:
-        module_id, _, template_id = full_id.rpartition("/")
-        return self.modules[module_id].templates[template_id]
+    def procedure(self, full_id) -> ProcedureInfo:
+        found = self.procedures()
+        if full_id in found:
+            return found[full_id]
+        module_id, _, procedure_id = full_id.rpartition("/")
+        module = self.modules.get(module_id)
+        if module is None or procedure_id not in module.procedures:
+            raise KeyError(f"The procedure {full_id!r} is not installed.")
+        return module.procedures[procedure_id]  # its module cannot be used; the caller says why
 
     def function(self, module, spec):
         """A function named in a manifest as 'file.py:function'."""
@@ -364,6 +401,34 @@ def load_node_class(folder, module_id, class_spec):
     return cls
 
 
-def read_template(module, template) -> dict:
-    with open(os.path.join(module.folder, template.file), encoding="utf-8") as f:
-        return json.load(f)
+def read_procedure(procedure) -> dict:
+    """The procedure's graph document (a user's procedure: the "graph" inside its file)."""
+    with open(procedure.path, encoding="utf-8") as f:
+        doc = json.load(f)
+    return doc.get("graph", {}) if procedure.user and "graph" in doc else doc
+
+
+def user_procedures(available) -> list:
+    """The user's own procedures (user_procedure_folder()/*.json): {"tesselab_procedure": 1, "name": ...,
+    "based_on": "<full id>", "version": ..., "graph": {...}}. One whose procedure of origin is not in `available`
+    is left out (nothing would recognize or fill in its data)."""
+    folder = user_procedure_folder()
+    found = []
+    if not os.path.isdir(folder):
+        return found
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+        origin = available.get(doc.get("based_on")) if isinstance(doc, dict) else None
+        if origin is None or "graph" not in doc:
+            continue
+        found.append(ProcedureInfo(origin.module, name[:-5], str(doc.get("name") or name[:-5]), origin.file,
+                                   origin.recognize, origin.detect, origin.fill, str(doc.get("help", origin.help)),
+                                   origin.experiment, path=path, user=True, based_on=origin.full_id))
+    return found

@@ -54,10 +54,10 @@ class = "nodes.py:MeanSpectrum"
 id = "quantum-yield-view"
 class = "nodes.py:QuantumYieldView"
 
-[[templates]]
+[[procedures]]
 id = "quantum-yield"
 name = "UV quantum yield"
-file = "templates/quantum_yield.json"
+file = "procedures/quantum_yield.json"
 help = "Spectra, power meter, irradiation steps and quantum yield of one irradiation experiment. An existing analysis_params.json in the folder is taken over."
 recognize = { any = ["powers", "data/*.csv"] }
 fill = "nodes.py:fill_template"

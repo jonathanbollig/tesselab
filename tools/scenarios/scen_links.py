@@ -13,7 +13,7 @@ if __name__ == "__main__":
     from tesselab.gui.graph_view import GraphDialog
 
     proj = sys.argv[1]
-    session = os.path.join(proj, "tesselab", "sessions", "two experiments.tesselab-session")
+    session = two_experiments(proj)
     app, window = setup(session)
     settle(app, 1)
     a, b = list(window.cards())

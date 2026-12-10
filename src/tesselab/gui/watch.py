@@ -13,15 +13,18 @@ One QFileSystemWatcher watches
 Changes are collected until none came for DELAY ms (editors and the rig save in several steps), then handled at once:
 the modules are read again (Registry.refresh: only those whose code hash changed count), and the analyses concerned
 are requested. Nothing more is needed: fingerprints hold the module's code hash and the stamps of the files a node
-reads, so only the nodes a change concerns run again (and what depends on their results, if those changed). The
-project's own tesselab/ folder (analyses, cache) is never watched for data: the window writes there itself.
+reads, so only the nodes a change concerns run again (and what depends on their results, if those changed).
+Tesselab's own files next to the data (analysis files, views) are never data: the window writes them itself, and the
+change of their folder that a save causes is ignored (saved()).
 """
 import os
 import re
+import time
 
 from PySide6 import QtCore
 
 from tesselab import params as P
+from tesselab.engine import is_own_file
 from tesselab.modules import code_files, module_folders
 
 DELAY = 500        # ms without a change before acting
@@ -29,8 +32,10 @@ MAX_PATHS = 20000  # at most this many watched paths (each takes one of the user
 
 
 def _ignored(name):
-    """Temporary and hidden files: lock files of office programs, editor backups and swap files, caches."""
-    return name.startswith((".", "~$")) or name.endswith(("~", ".swp", ".swx", ".tmp")) or name == "__pycache__"
+    """Temporary and hidden files: lock files of office programs, editor backups and swap files, caches; Tesselab's
+    own files."""
+    return name.startswith((".", "~$")) or name.endswith(("~", ".swp", ".swx", ".tmp")) or name == "__pycache__" \
+        or is_own_file(name)
 
 
 def _under(path, folder):
@@ -76,6 +81,7 @@ class Follow(QtCore.QObject):
         self.update_timer = QtCore.QTimer(self, singleShot=True, interval=DELAY)  # the watched paths, after edits
         self.update_timer.timeout.connect(self.update)
         self.roots = {}  # id(analysis) -> (analysis, its data roots)
+        self.own_saves = {}  # folder -> when the window last wrote a file of its own there (saved())
 
     def set_on(self, on):
         self.on = on
@@ -86,6 +92,10 @@ class Follow(QtCore.QObject):
         else:
             self._watch(set())
             self.roots = {}
+
+    def saved(self, path):
+        """The window wrote one of its own files (an analysis, a view): the change of its folder is no data change."""
+        self.own_saves[os.path.dirname(os.path.abspath(path))] = time.monotonic()
 
     def schedule(self):
         """Analyses were opened, closed or edited (a path may have changed): update the watched paths a moment
@@ -105,26 +115,25 @@ class Follow(QtCore.QObject):
                 for subfolder, files in code_files(folder):
                     paths.add(subfolder)
                     paths.update(files)
-        own = self.window.project.folder() if self.window.project else None
         self.roots = {}
         for card in self.window.cards():
             analysis = card.analysis
             if id(analysis) not in self.roots:
-                roots = [r for r in data_roots(self.window.engine, analysis) if not (own and _under(r, own))]
+                roots = data_roots(self.window.engine, analysis)
                 self.roots[id(analysis)] = (analysis, roots)
                 for root in roots:
-                    paths |= self._data_paths(root, own, len(paths))
+                    paths |= self._data_paths(root, len(paths))
         self._watch(paths)
 
     @staticmethod
-    def _data_paths(root, own, count):
+    def _data_paths(root, count):
         """What to watch for one data root: a folder with its subfolders and files, a file with its folder."""
         if os.path.isdir(root):
             found = set()
             for folder, dirs, files in os.walk(root):
                 if count + len(found) >= MAX_PATHS:  # a folder parameter set to / or a home folder: watch a part
                     break
-                dirs[:] = [d for d in dirs if not _ignored(d) and not (own and _under(os.path.join(folder, d), own))]
+                dirs[:] = [d for d in dirs if not _ignored(d)]
                 found.add(folder)
                 found.update(os.path.join(folder, f) for f in files if not _ignored(f))
             return found
@@ -148,6 +157,9 @@ class Follow(QtCore.QObject):
 
     def _act(self):
         changes, self.changes = self.changes, set()
+        now = time.monotonic()
+        changes = {p for p in changes if not is_own_file(os.path.basename(p))
+                   and not (p in self.own_saves and now - self.own_saves[p] < 5)}
         if not self.on or not changes:
             return
         window = self.window

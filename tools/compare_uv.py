@@ -1,7 +1,7 @@
 """
 Compare the UV photochemistry module with kufner_uv_analysis on every real experiment (read-only: nothing is written
 into the data folder). For each folder with an analysis_params.json: the package's load_data + calculate +
-phi0_spectrum, and the module's template + nodes; every quantum yield, φ0 (energy and time, with errors) and φ0(λ)
+phi0_spectrum, and the module's procedure + nodes; every quantum yield, φ0 (energy and time, with errors) and φ0(λ)
 must be identical to the last bit.
 
     python tools/compare_uv.py <folder that holds the experiments>
@@ -23,13 +23,11 @@ def main(root):
     from kufner_uv_analysis.params import CALCULATE_KEYS, LOAD_KEYS, read_params
     from tesselab.engine import Engine
     from tesselab.modules import Registry
-    from tesselab.project import Project
-    from tesselab.templates import new_analysis
+    from tesselab.procedures import new_analysis
 
     warnings.filterwarnings("ignore")
-    project = Project(root)  # only read: no tesselab/ folder is made
-    registry = Registry(None, extra=[EXAMPLES], user=False, entry_points=False)
-    engine = Engine(registry, project)
+    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    engine = Engine(registry)  # only read: an analysis is made in memory, nothing is saved next to the data
     same = different = failed = 0
     start = time.time()
     for folder, _, files in sorted(os.walk(os.path.join(root, "data"))):
@@ -47,7 +45,7 @@ def main(root):
         except Exception as error:
             print(f"{name}: the package itself fails ({type(error).__name__}: {error}); skipped")
             continue
-        analysis = new_analysis(registry, project, "kufner.uv-photochemistry/quantum-yield", folder)
+        analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield", folder)
         results = engine.compute(analysis)
         problems = [f"{n}: {r.error or r.status}" for n, r in results.items() if not r.ok]
         if problems:

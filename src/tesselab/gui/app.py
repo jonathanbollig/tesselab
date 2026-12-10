@@ -27,8 +27,10 @@ def run(path=None, extra_modules=()) -> int:
     # Python's garbage collection only in this (the Qt) thread, once a second: on its own it may run in the thread
     # that hands results back from the worker processes and delete Qt objects there, which hangs or crashes Qt
     app.garbage_collector = GarbageCollector(interval=1.0)
-    window = Window(os.path.expanduser(path) if path else None, extra_modules)
+    window = Window(extra_modules=extra_modules)
     window.show()
+    # after the window is shown: the path, and the popup to choose the procedures (unless a view was opened)
+    QtCore.QTimer.singleShot(0, lambda: window.start(os.path.abspath(os.path.expanduser(path)) if path else None))
 
     # Ctrl+C in the terminal: warn about unsaved changes once, a second Ctrl+C within 5 s stops anyway. Python only
     # sees the signal when it runs, so a timer lets it run regularly.

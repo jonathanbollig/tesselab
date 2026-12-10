@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 420" width="1000" height="420" role="img" aria-label="Your folders of experiments, each analysis saved as a small file next to its data; procedures come from modules or from your own folder; a view is a file you save where you like.">
+<title>Your folders of experiments, each analysis saved as a small file next to its data; procedures come from modules or from your own folder; a view is a file you save where you like.</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="#7b8088"/></marker></defs>
+<rect x="0.5" y="0.5" width="999" height="419" rx="14" fill="#f7f6f3" stroke="#d8d5cd"/>
+<rect x="24" y="24" width="560" height="372" rx="12" fill="#ffffff" stroke="#aab0b8" stroke-width="1.5"/>
+<text x="44" y="58" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" text-anchor="start" fill="#23262b">measurements/</text>
+<text x="400" y="58" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">a folder you open</text>
+<text x="66" y="85" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" text-anchor="start" fill="#23262b">series_1/</text>
+<text x="88" y="112" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" text-anchor="start" fill="#23262b">uridine_1/</text>
+<text x="400" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">an experiment</text>
+<text x="110" y="139" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">spectra.csv</text>
+<text x="400" y="139" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">your files, only read</text>
+<text x="110" y="166" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" text-anchor="start" fill="#23262b">powers/</text>
+<text x="110" y="193" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">quantum-yield.tesselab.json</text>
+<text x="400" y="193" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">saved analysis</text>
+<text x="88" y="220" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" text-anchor="start" fill="#23262b">uridine_2/</text>
+<text x="400" y="220" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">(new): nothing saved</text>
+<text x="110" y="247" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">spectra.csv</text>
+<text x="110" y="274" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" text-anchor="start" fill="#23262b">powers/</text>
+<text x="66" y="301" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">table.csv</text>
+<text x="400" y="301" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">a file experiment</text>
+<text x="66" y="328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">table.csv.table.tesselab.json</text>
+<text x="66" y="355" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">comparison.tesselab-view</text>
+<text x="400" y="355" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">a saved view</text>
+<rect x="640" y="28" width="330" height="128" rx="12" fill="#fbf1dc" stroke="#d1a34a" stroke-width="1.5"/>
+<text x="660" y="56" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#23262b">Procedure</text>
+<text x="660" y="78" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">the steps: nodes and their wiring,</text>
+<text x="660" y="97" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">default values, which data it takes</text>
+<text x="660" y="120" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">from a module, or your own</text>
+<text x="660" y="138" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" text-anchor="start" fill="#6b7078">(~/.local/share/tesselab/procedures)</text>
+<rect x="640" y="216" width="330" height="150" rx="12" fill="#ffffff" stroke="#1f6fb5" stroke-width="2"/>
+<text x="660" y="244" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#23262b">Analysis file</text>
+<text x="660" y="268" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">which procedure, which version</text>
+<text x="660" y="288" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">values you set for this sample</text>
+<text x="660" y="308" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">links to other analyses</text>
+<text x="660" y="328" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#23262b">results, key numbers</text>
+<text x="660" y="350" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#6b7078">the steps only if you changed them</text>
+<line x1="805" y1="216" x2="805" y2="158" stroke="#7b8088" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="815" y="192" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#6b7078">uses</text>
+</svg>

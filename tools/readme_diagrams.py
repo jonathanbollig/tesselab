@@ -85,7 +85,7 @@ def mini_plot(s, x, y, w, h, shape):
 
 # --- 1. the big picture ------------------------------------------------------------------------------------------
 def big_picture():
-    s = Svg(1000, 470, "Modules supply nodes and templates; a template turns a data folder into an analysis, a small "
+    s = Svg(1000, 470, "Modules supply nodes and procedures; a procedure turns an experiment into an analysis, a small "
                        "graph of nodes; Tesselab runs it and shows one card per analysis in a tab of its window.")
     # data
     s.rect(24, 172, 160, 106, "plain", r=10)
@@ -94,18 +94,18 @@ def big_picture():
     s.text(40, 240, "a folder per run", 12.5, fill=MUTED)
     s.text(40, 262, "only ever read", 12.5, fill=MUTED, italic=True)
     s.line(184, 225, 250, 225)
-    s.text(217, 215, "template", 12, 700, "middle", MUTED)
+    s.text(217, 215, "procedure", 12, 700, "middle", MUTED)
     # module
     s.rect(270, 26, 440, 84, "module", r=10)
     s.text(490, 54, "Module", 15, 700, "middle")
-    s.text(490, 75, "a folder of Python: nodes and templates", 13, anchor="middle")
+    s.text(490, 75, "a folder of Python: nodes and procedures", 13, anchor="middle")
     s.text(490, 94, "written by a person or by an LLM, from one protocol file", 12, anchor="middle", fill=MUTED)
     s.line(490, 110, 490, 148)
     s.text(500, 134, "supplies the nodes", 12, 700, fill=MUTED)
     # analysis
     s.rect(250, 150, 468, 210, "plain", r=12, stroke=ACCENT, sw=2)
     s.text(270, 176, "Analysis", 15, 700)
-    s.text(350, 176, "a small graph of nodes, saved as one JSON file", 12.5, fill=MUTED)
+    s.text(350, 176, "a small graph of nodes, saved next to the data", 12.5, fill=MUTED)
     rows = (200, 262)
     for y in rows:
         for x, kind, label in ((280, "reader", "reader"), (440, "compute", "compute node"), (600, "view", "view")):
@@ -243,50 +243,46 @@ def loop():
     s.save("drag-and-reuse.svg")
 
 
-# --- 4. the project's files --------------------------------------------------------------------------------------
+# --- 4. the files ------------------------------------------------------------------------------------------------
 def files():
-    s = Svg(1000, 420, "A project is a folder of your data plus a tesselab folder with analyses and graphs; "
-                       "analyses of the same kind share one graph file and keep their own values.")
-    tree = [(0, "my_project/", "any folder of yours", None),
-            (1, "data/", "", None),
-            (2, "experiment_1/", "your measurements,", "data"),
-            (2, "experiment_2/", "only read, never changed", "data"),
-            (1, "tesselab/", "added by Tesselab", "work"),
-            (2, "project.toml", "", None),
-            (2, "analyses/", "one small JSON file each", "work"),
-            (3, "experiment_1.json", "", None),
-            (3, "experiment_2.json", "", None),
-            (2, "graphs/", "shared by analyses", "work"),
-            (3, "quantum_yield.json", "", None),
-            (2, "sessions/", "saved windows: tabs, layout", None),
-            (2, "cache/", "results; safe to delete", None)]
-    s.rect(24, 24, 470, 372, "plain", r=12)
+    s = Svg(1000, 420, "Your folders of experiments, each analysis saved as a small file next to its data; procedures "
+                       "come from modules or from your own folder; a view is a file you save where you like.")
+    tree = [(0, "measurements/", "a folder you open", None),
+            (1, "series_1/", "", None),
+            (2, "uridine_1/", "an experiment", None),
+            (3, "spectra.csv", "your files, only read", None),
+            (3, "powers/", "", None),
+            (3, "quantum-yield.tesselab.json", "saved analysis", None),
+            (2, "uridine_2/", "(new): nothing saved", None),
+            (3, "spectra.csv", "", None),
+            (3, "powers/", "", None),
+            (1, "table.csv", "a file experiment", None),
+            (1, "table.csv.table.tesselab.json", "", None),
+            (1, "comparison.tesselab-view", "a saved view", None)]
+    s.rect(24, 24, 560, 372, "plain", r=12)
     for i, (depth, name, note, mark) in enumerate(tree):
-        y = 58 + i * 25
-        x = 44 + depth * 24
-        s.text(x, y, name, 13.5, 600 if name.endswith("/") else 400, mono=True)
+        y = 58 + i * 27
+        x = 44 + depth * 22
+        s.text(x, y, name, 13, 600 if name.endswith("/") else 400, mono=True)
         if note:
-            s.text(272, y, note, 12.5, fill=MUTED)
-    # the shared graph
-    s.rect(640, 28, 320, 108, "plain", r=12, stroke=ACCENT, sw=2)
-    s.text(660, 56, "Graph file", 15, 700)
-    s.text(660, 78, "nodes and how they are wired", 13)
-    s.text(660, 97, "where the boxes sit, default values", 13)
-    s.text(660, 116, "variables and what they are bound to", 13)
-    for x, name in ((530, "experiment_1"), (770, "experiment_2")):
-        s.rect(x, 232, 210, 128, "plain", r=12)
-        s.text(x + 16, 258, "Analysis", 15, 700)
-        s.text(x + 90, 258, name, 13, fill=MUTED, mono=True)
-        s.text(x + 16, 282, "its data folder", 13)
-        s.text(x + 16, 302, "values set in this analysis", 13)
-        s.text(x + 16, 322, "links to other analyses", 13)
-        s.text(x + 16, 342, "results, key numbers", 13)
-    s.line(635, 232, 700, 138)
-    s.line(875, 232, 830, 138)
-    s.text(655, 196, "uses", 12, 700, "middle", MUTED)
-    s.text(868, 196, "uses", 12, 700, "middle", MUTED)
-    s.text(530, 388, "Edit the graph once and every analysis that uses it follows.", 13, 600)
-    s.save("project-files.svg")
+            s.text(400, y, note, 12.5, fill=MUTED)
+    # the procedure
+    s.rect(640, 28, 330, 128, "module", r=12)
+    s.text(660, 56, "Procedure", 15, 700)
+    s.text(660, 78, "the steps: nodes and their wiring,", 13)
+    s.text(660, 97, "default values, which data it takes", 13)
+    s.text(660, 120, "from a module, or your own", 12.5, fill=MUTED)
+    s.text(660, 138, "(~/.local/share/tesselab/procedures)", 12, fill=MUTED, mono=True)
+    s.rect(640, 216, 330, 150, "plain", r=12, stroke=ACCENT, sw=2)
+    s.text(660, 244, "Analysis file", 15, 700)
+    s.text(660, 268, "which procedure, which version", 13)
+    s.text(660, 288, "values you set for this sample", 13)
+    s.text(660, 308, "links to other analyses", 13)
+    s.text(660, 328, "results, key numbers", 13)
+    s.text(660, 350, "the steps only if you changed them", 12.5, fill=MUTED)
+    s.line(805, 216, 805, 158)
+    s.text(815, 192, "uses", 12, 700, fill=MUTED)
+    s.save("files.svg")
 
 
 if __name__ == "__main__":

@@ -1,34 +1,29 @@
 """
-Graph files: what an analysis is made of (its nodes, their connections, which parameters follow an analysis
-variable, the parameters' values, where the nodes sit in the graph window) in a file of its own, so that the analyses
-of many experiments share one graph. A module's template makes the project's graph file when the first analysis is
-made from it (tesselab/graphs/<template>.json); later analyses from that template use the same file.
+An analysis's graph apart from its sample. The graph is what a procedure is made of (its nodes, their connections,
+which parameters follow an analysis variable, the parameters' default values, where the nodes sit in the graph
+window); the sample is what one experiment sets itself (the values filled in from its data, every value changed by the
+user, variables' values, links to other analyses, results, view).
 
-    {"tesselab_graph": 1, "label": "Quantum yield", "comment": "",
-     "vars": {"lambda": 2.6e-7}, "var_pos": {"lambda": [11, -5]},
-     "nodes": {"qy": {"node": "<module id>/<node id>", "version": "1.2.0", "schema": 3, "pos": [22, 0],
-                      "inputs": {"spectra": "steps.spectra"},
-                      "params": {"lambda_spectrum": {"var": "lambda"}, "fit_num": 5}}},
-     "order": ["spectra", "powers", "steps", "qy"], "provenance": {"template": "<module id>/<template id>"}}
+    graph:  {"tesselab_graph": 1, "label": "Quantum yield", "comment": "",
+             "vars": {"lambda": 2.6e-7},
+             "nodes": {"qy": {"node": "<module id>/<node id>", "version": "1.2.0", "schema": 3, "pos": [22, 0],
+                              "inputs": {"spectra": "steps.spectra"},
+                              "params": {"lambda_spectrum": {"var": "lambda"}, "fit_num": 5}}},
+             "order": ["spectra", "powers", "steps", "qy"]}
+    sample: {"label": "5_UC@2", "params": {"spectra": {"folder": "."}, "qy": {"fit_num": 4}},
+             "vars": {"lambda": 2.55e-7}, "inputs": {"steps": {"spectra": "../buffer/table.tesselab.json#t.table"}},
+             "results": {...}, "view": {...}}
 
-An analysis that uses a graph file keeps only its sample there:
+The sample's "params" are the parameters the analysis sets itself, its own parameters: the values a procedure fills
+in from the data (data paths among them) and every value changed in this analysis; any other parameter takes the
+procedure's value. Variables' values and links to other analyses are always the analysis's own. Positions are in grid
+units (GRID pixels in the graph window). An analysis file (analysis.py) holds the sample, and the graph too only
+when it differs from the procedure's.
 
-    {"tesselab": 1, "label": "5_UC@2", "graph": "../graphs/quantum_yield.json",
-     "params": {"spectra": {"folder": "data/5_UC@2"}, "qy": {"fit_num": 4}}, "vars": {"lambda": 2.55e-7},
-     "inputs": {"steps": {"spectra": "analyses/buffer.json#spectra.spectra"}}, "results": {...}, "view": {...}}
-
-Its "params" are the values it sets itself, its own parameters: the values a template fills in from the data (data
-paths among them) and every value changed in this analysis; any other parameter takes the graph's value, so changing
-the graph's value changes every analysis that does not set its own. Variables' values and links to other analyses are
-always the analysis's own. Positions are in grid units (GRID pixels in the graph window).
-
-In memory an analysis is always whole, as if it had no graph file (merge() puts graph and sample together), so the
-engine and the nodes see no difference; split() takes it apart again. A parameter bound to a variable in the graph
-stays bound in every analysis.
+In memory an analysis is always whole (merge() puts graph and sample together), so the engine and the nodes see no
+difference; split() takes it apart again. A parameter bound to a variable in the graph stays bound.
 """
 import copy
-import json
-import os
 import re
 
 FORMAT = 1
@@ -61,7 +56,7 @@ def is_var(value) -> bool:
 
 
 def is_link(value) -> bool:
-    """Whether an input (one source or a list) comes from another analysis ("analyses/x.json#node.output")."""
+    """Whether an input (one source or a list) comes from another analysis ("../other/x.tesselab.json#node.output")."""
     values = value if isinstance(value, list) else [value]
     return any("#" in (v.get("from", "") if isinstance(v, dict) else v or "") for v in values)
 
@@ -74,7 +69,7 @@ def normal(doc) -> dict:
     doc.setdefault("label", "")
     doc.setdefault("comment", "")
     doc.setdefault("vars", {})
-    doc["var_pos"] = {k: v for k, v in doc.get("var_pos", {}).items() if k in doc["vars"]}
+    doc.pop("var_pos", None)  # (places of variable boxes, no longer drawn)
     nodes = doc.setdefault("nodes", {})
     for entry in nodes.values():
         entry.setdefault("inputs", {})
@@ -101,7 +96,6 @@ def merge(graph, sample) -> dict:
         nodes[name] = entry
     doc["nodes"], doc["own"] = nodes, own
     doc["vars"] = {name: clone(sample.get("vars", {}).get(name, value)) for name, value in graph["vars"].items()}
-    doc["var_pos"] = clone(graph["var_pos"])
     view = doc.setdefault("view", {})
     view["order"] = list(graph["order"])
     view.setdefault("open", [])
@@ -142,11 +136,10 @@ def split(doc, base=None) -> tuple[dict, dict]:
             else:
                 g["params"][key] = clone(value)
         nodes[name] = g
-    graph = {k: clone(v) for k, v in base.items() if k not in ("nodes", "vars", "var_pos", "order")}
+    graph = {k: clone(v) for k, v in base.items() if k not in ("nodes", "vars", "order")}
     graph["nodes"] = nodes
     variables = doc.get("vars", {})
     graph["vars"] = {k: clone(base["vars"][k] if k in base["vars"] else v) for k, v in variables.items()}
-    graph["var_pos"] = clone(doc.get("var_pos", {}))
     graph["order"] = list(doc.get("view", {}).get("order", []))
     sample = {k: clone(v) for k, v in doc.items() if k not in ("nodes", "own", "var_pos")}
     sample["view"] = {k: v for k, v in sample.get("view", {}).items() if k != "order"}
@@ -173,79 +166,3 @@ def own_from_template(template) -> dict:
             if _has_placeholder(value):
                 own.setdefault(name, []).append(key)
     return own
-
-
-class Graph:
-    """A graph file in memory. The open analyses that use the same file share one Graph (GraphStore)."""
-
-    def __init__(self, doc=None, path=None):
-        self.doc = normal(doc)
-        self.path = os.path.abspath(path) if path else None
-        self.saved = None  # the document as last read or written (None: not written yet)
-        self.read_only = self.doc["tesselab_graph"] > FORMAT
-        self.disk_stamp = None
-
-    @classmethod
-    def load(cls, path) -> "Graph":
-        try:
-            with open(path, encoding="utf-8") as f:
-                doc = json.load(f)
-        except FileNotFoundError:
-            raise GraphError(f"The graph file {path} does not exist.") from None
-        except json.JSONDecodeError as error:
-            raise GraphError(f"{path}: not a valid graph file ({error}).") from None
-        if not isinstance(doc, dict) or "nodes" not in doc:
-            raise GraphError(f"{path}: not a graph file (no 'nodes').")
-        graph = cls(doc, path)
-        graph.saved = clone(graph.doc)
-        graph.disk_stamp = _stamp(graph.path)
-        return graph
-
-    @property
-    def label(self) -> str:
-        return self.doc.get("label") or (os.path.splitext(os.path.basename(self.path))[0] if self.path else "")
-
-    def is_dirty(self) -> bool:
-        return self.doc != self.saved
-
-    def changed_on_disk(self) -> bool:
-        return self.path is not None and self.saved is not None and _stamp(self.path) not in (None, self.disk_stamp)
-
-    def save(self):
-        from tesselab.analysis import write_json
-        if self.read_only:
-            raise GraphError(f"{self.path} was written by a newer Tesselab and is shown read-only.")
-        write_json(self.path, self.doc)
-        self.saved = clone(self.doc)
-        self.disk_stamp = _stamp(self.path)
-
-
-class GraphStore:
-    """The graph files of the analyses open in the window, by path, so that they share one Graph each."""
-
-    def __init__(self):
-        self.graphs: dict[str, Graph] = {}
-
-    def get(self, path) -> Graph:
-        path = os.path.abspath(path)
-        if path not in self.graphs:
-            self.graphs[path] = Graph.load(path)
-        return self.graphs[path]
-
-    def add(self, graph):
-        self.graphs[graph.path] = graph
-
-    def find(self, path):
-        return self.graphs.get(os.path.abspath(path))
-
-    def drop(self, graph):
-        if graph.path and self.graphs.get(graph.path) is graph:
-            del self.graphs[graph.path]
-
-
-def _stamp(path):
-    try:
-        info = os.stat(path)
-    except (OSError, TypeError):
-        return None
-    return info.st_mtime_ns, info.st_size

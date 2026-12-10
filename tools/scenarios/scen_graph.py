@@ -1,4 +1,4 @@
-"""Graph window scenarios on the UV project: every drag, pick-up, reverse drag, context menu, undo, a second card,
+"""Graph window scenarios on the two UV experiments: every drag, pick-up, reverse drag, context menu, undo, a second card,
 theme switches, closing the card with the graph open."""
 import os
 import time
@@ -15,7 +15,7 @@ if __name__ == "__main__":
     from tesselab.gui.graph_view import GraphDialog
 
     proj = sys.argv[1]
-    app, window = setup(os.path.join(proj, "tesselab", "analyses", "5_UC@2.json"))
+    app, window = setup(two_experiments(proj))
     card = list(window.cards())[0]
     settle(app, 1)
     GraphDialog.show_for(card)

@@ -1,7 +1,7 @@
 # Writing a Tesselab module
 This is the protocol for Tesselab modules, written for whoever builds one: a person or an LLM. It is complete: a module that follows it and passes `tesselab check` works in Tesselab. Protocol version: `api = 1`.
 ## In one paragraph
-A **module** is a folder with a manifest (`module.toml`) and Python code. It supplies **nodes** of three kinds: **readers** read a file and return the data as measured; **compute nodes** compute ("subtract the background", "fit two lifetimes"); **views** show results. A reader or compute node declares its **inputs** (data, matched by shape), its **parameters** (typed; Tesselab builds the form) and its **outputs** (xarray Datasets), and computes in one function, `run(inputs, params)`. A view takes the outputs of any stage as its inputs and declares **plots** (descriptions; Tesselab draws them) and the **interactions** on them; each view is a section of the analysis's card, and only views have plots. A user combines nodes into an **analysis** (a graph, saved as a small JSON file); a module ships **templates**, ready-made analyses for its kind of data. Everything else (window, drawing, previews of any output, undo, saving, workers, cache, export) is Tesselab's.
+A **module** is a folder with a manifest (`module.toml`) and Python code. It supplies **nodes** of three kinds: **readers** read a file and return the data as measured; **compute nodes** compute ("subtract the background", "fit two lifetimes"); **views** show results. A reader or compute node declares its **inputs** (data, matched by shape), its **parameters** (typed; Tesselab builds the form) and its **outputs** (xarray Datasets), and computes in one function, `run(inputs, params)`. A view takes the outputs of any stage as its inputs and declares **plots** (descriptions; Tesselab draws them) and the **interactions** on them; each view is a section of the analysis's card, and only views have plots. A module ships **procedures**: the steps (nodes and their connections) that turn one **experiment** (a data folder, or a single data file) into plots and results. The user chooses a procedure, opens a folder and double-clicks an experiment; working an experiment through a procedure is an **analysis**, saved as a small JSON file next to the data. A user can change the steps in the graph window and save them as a procedure of their own. Everything else (window, drawing, previews of any output, undo, saving, workers, cache, export) is Tesselab's.
 ## The loop
 1. `tesselab new module <folder>` writes a minimal module that already passes the check. Start from it.
 2. Put a **small real dataset** into `sample/` (one data folder or file, a few hundred kB at most).
@@ -15,7 +15,7 @@ my_module/
     module.toml      the manifest
     nodes.py         the nodes: the only file that imports tesselab
     analysis.py      the computation (or an installed package)
-    templates/       ready-made analyses, e.g. default.json
+    procedures/      the module's procedures, e.g. default.json
     sample/          a small real dataset; check runs on it
     tests/           optional: pytest tests with known answers (check runs them)
     README.md        what the module is for
@@ -38,16 +38,17 @@ id = "harpia"                    # full id: org.example.transient-absorption/har
 class = "nodes.py:HarpiaReader"
 files = ["*.dat"]                # optional: files this node reads
 
-[[templates]]
-id = "global-analysis"
+[[procedures]]
+id = "global-analysis"           # also names the analysis file next to the data: global-analysis.tesselab.json
 name = "TA global analysis"
-file = "templates/global_analysis.json"
+file = "procedures/global_analysis.json"
 help = "What it is for."
-recognize = { all = ["*.dat"] }  # data folders it is offered for: all = every glob matches, any = one does
-fill = "nodes.py:fill_template"  # optional: function(folder, project_root) -> placeholder values
-detect = "nodes.py:detect"       # optional: function(folder) -> bool, a closer look (fast: under 50 ms)
+recognize = { all = ["*.dat"] }  # experiments it is offered for: all = every glob matches, any = one does
+experiment = "folder"            # optional: "folder" (default) or "file" (each matching file is an experiment)
+fill = "nodes.py:fill_template"  # optional: function(path, folder) -> placeholder values
+detect = "nodes.py:detect"       # optional: function(path) -> bool, a closer look (fast: under 50 ms)
 ```
-Globs are relative to the data folder: `"powers"` (a subfolder), `"data/*.csv"`.
+For a folder experiment the globs are relative to the experiment's folder: `"powers/"` (a subfolder of that name), `"data/*.csv"`. For a file experiment they match the file's name (`any = ["*.csv", "*.tsv"]`). The user's folders are searched with their subfolders; a recognized folder is not searched further.
 ## A node
 ```python
 import numpy as np
@@ -89,7 +90,7 @@ class DecayView(tesselab.View):                        # a view: inputs and plot
     plots = [Plot("fit", "Fit", draw=draw_fit, help="Data, fit, and the fitted range (drag its edges).")]
     interactions = [RangeSelect("fit_range", plots=["fit"])]
 ```
-In the template both `fit_range` parameters are bound to one analysis variable: dragging the range in the view refits.
+In the procedure both `fit_range` parameters are bound to one analysis variable: dragging the range in the view refits.
 
 | Kind | Base class | Has | Has not |
 |---|---|---|---|
@@ -110,7 +111,7 @@ Class attributes (all optional except `run` of readers and compute nodes):
 | `plots` | Views only: list of `Plot` (below). |
 | `interactions` | Views only: cursors, crosshairs, ranges, picks, toggles that set the view's parameters from its plots (below). |
 | `actions` | `Action(id, label, run, job=False)`: buttons; `run(ctx)` returns nothing, `{param: value}` (one undoable change; each value is checked by its parameter) or `("file", name, bytes)`. `job=True`: runs in a worker process (for slow actions; the window stays usable). |
-| `cache` | `"memory"` (default) or `"disk"`: slow nodes keep their outputs in `tesselab/cache/` across sessions. |
+| `cache` | `"memory"` (default) or `"disk"`: slow nodes keep their outputs in the user's cache folder (`~/.cache/tesselab/results/` on Linux) across sessions. |
 | `run_on` | `"change"` (default) or `"button"`: slow jobs run only when the user presses Run. |
 | `schema` + `migrate(params, from_schema)` | Raise `schema` when parameters change (renamed, new meaning) and convert old ones in `migrate`; old analysis files keep working. |
 ### Rules for run(inputs, params)
@@ -142,7 +143,7 @@ Signature(absorbance=Var("spectrum", "wavelength"))  # names of a specific kind 
 | `P.Float` | `2.6e-7` | `unit`, `display` (e.g. `unit="m", display="nm"`), `min`, `max`; never NaN |
 | `P.Str` | `"UC"` | `multiline` |
 | `P.Choice` | `"mean"` | `options`: list or `{key: label}`; the key is stored |
-| `P.Path` | `"data/blank.csv"` | relative to the project, `/` everywhere; `filter`, `folder=True`; `run` gets it absolute |
+| `P.Path` | `"data/blank.csv"` | relative to the folder of the analysis file (the experiment's folder), `/` everywhere; `filter`, `folder=True`; `run` gets it absolute |
 | `P.Paths` | `["a.csv"]` or `"powers/*.csv"` | a list or a glob; `run` gets a sorted list of absolute paths |
 | `P.Range` | `[3.85e-7, 3.98e-7]` | start ≤ stop, both included; `unit`, `display` |
 | `P.Ranges` | `[[...], [...]]` | |
@@ -200,7 +201,7 @@ Marks (every mark takes `name=`, `style=Style(...)`, `axis="left" | "right"`; da
 
 Prefer a role to setting the look yourself: the user restyles all modules at once in a theme file (`~/.config/tesselab/themes/<name>.toml`: `[marks.fit]` with `color`, `width`, `dash`, `symbol`, `size`, `alpha`). `symbol` is `o`, `s`, `t`, `d`, `+`, `x` or `_`; `color` is `"#rrggbb"` or a role (`"data"`, `"fit"`, `"accent"`, `"warning"`, `"error"`, `"good"`, `"muted"`, `"ink"`, `"series:3"`). Roles follow the user's theme (light or dark); prefer them. `note_only(text)` is an empty plot that says why it is empty.
 ## Interactions (views only)
-They write into the view's parameters (undoable, saved, shared between linked analyses); a node never handles the mouse. To reach a compute node, bind the view's parameter and the compute node's to one analysis variable in the template (`{"var": "fit_range"}` in both): the drag changes the variable, the compute node runs again.
+They write into the view's parameters (undoable, saved, shared between linked analyses); a node never handles the mouse. To reach a compute node, bind the view's parameter and the compute node's to one analysis variable in the procedure (`{"var": "fit_range"}` in both): the drag changes the variable, the compute node runs again.
 
 | Interaction | Writes | |
 |---|---|---|
@@ -211,8 +212,8 @@ They write into the view's parameters (undoable, saved, shared between linked an
 | `Toggle(param, plots=[...])` | `Ints` | a click on a point with a key (`Points(..., keys=...)`) adds the key or removes it (e.g. ignore a spectrum) |
 
 `link`: cursors with the same key follow each other across linked analyses (e.g. `"lambda"`). `panel`: the panel name in a plot with several.
-## Templates
-A template is an analysis file with `{placeholders}`:
+## Procedures
+A procedure is an analysis file with `{placeholders}`:
 ```json
 {"tesselab": 1, "label": "{name}",
  "vars": {"lambda": "{lambda_spectrum}"},
@@ -222,12 +223,12 @@ A template is an analysis file with `{placeholders}`:
             "params": {"wavelength": {"var": "lambda"}}}},
  "view": {"order": ["fit", "read"], "open": ["fit"]}}
 ```
-- A string that is only a placeholder takes the value with its type (number, list, null). Default values: `name` (the folder's name) and `folder` (relative to the project); `fill(folder, project_root)` adds or overrides.
+- A string that is only a placeholder takes the value with its type (number, list, null). Default values: `name` (the experiment's folder name, or its file name without extension), and `folder` and `file` (the experiment, relative to the analysis file's folder); `fill(path, folder)` adds or overrides (`path`: the experiment, absolute; `folder`: where the analysis file goes, which paths are relative to).
 - An input is `"<node>.<output>"`; `{"from": ..., "bind": {"row_pos": "total_absorbed_energy"}}` fixes a choice.
 - `vars` are **analysis variables**: a parameter `{"var": "lambda"}` takes the variable's value, so one cursor moves every node bound to it. They are also how a view's interactions reach the compute nodes, and where the sample's numbers live (the graph window shows them as a table).
 - Put the views first in `view.order` and open them (`view.open`): they are the card's sections; the readers and compute nodes are folded under "Details".
-- Paths in parameters are relative to the project folder.
-- In a project, the analyses made from one template share a **graph file** (`tesselab/graphs/<template file name>.json`, below). The values filled in from placeholders are each analysis's own; every other value is the graph's, shared by all of them. So put everything that comes from the data into placeholders (files, the instrument's settings), and fixed choices into the template itself.
+- Paths in parameters are relative to the folder of the analysis file: for a folder experiment that is the experiment's folder (`"powers"`, `"spectra.csv"`), for a file experiment the folder the file lies in.
+- The values filled in from placeholders are each analysis's own and saved in its file; every other value comes from the procedure, so an analysis file stays small and a new version of the module reaches every analysis. So put everything that comes from the data into placeholders (files, the instrument's settings), and fixed choices into the procedure itself.
 ## Good nodes
 What makes a module pleasant from the first try, learned while building the UV and TA modules. The user should not have to rename, re-cut or restyle nodes afterwards.
 ### Cutting the graph into nodes
@@ -235,7 +236,7 @@ What makes a module pleasant from the first try, learned while building the UV a
 - **Views are what the user looks at.** Group plots into views the way the user thinks about the results (the old tool's groups, a figure of a paper), not one view per compute node: a view may take inputs from every stage (spectra from the corrections, yields from the fit, raw traces from a reader). Give a compute node that is useful on its own a default view (`views = [...]`).
 - **Readers stay general.** "Agilent spectra file" reads every spectrum of the file; which one is the blank is the corrections node's business. A reader whose file parameter is empty (an optional file, e.g. a buffer) returns `{}` and reports an `info`; an optional input fed by it is then simply left out.
 - **Cut where caching gains.** When a slow result does not depend on a value the user drags (a cursor), give it its own node that is not bound to that value; Tesselab then reuses it while the cursor moves (φ0 for every wavelength does not depend on λ spectrum). Conversely, do not split a computation into nodes that always change together.
-- **Never pass parameters as data.** Numbers of the sample that several nodes need (thickness, volume, a sample composition, which x axis to plot against) are parameters of each of those nodes, bound to one **analysis variable** in the template. An output called `setup` or `settings` is a sign that this went wrong. The same holds for what the user sets with the mouse in a view (a λ line, a fit range, picked onsets, ignored points): a parameter of the view and of the compute node, bound to one variable.
+- **Never pass parameters as data.** Numbers of the sample that several nodes need (thickness, volume, a sample composition, which x axis to plot against) are parameters of each of those nodes, bound to one **analysis variable** in the procedure. An output called `setup` or `settings` is a sign that this went wrong. The same holds for what the user sets with the mouse in a view (a λ line, a fit range, picked onsets, ignored points): a parameter of the view and of the compute node, bound to one variable.
 - **Keep the user's numbers where the user looks for them.** A value that describes the sample or the measurement is an analysis variable (shown in the graph's variables table and in the header); a value that only tunes one step stays a parameter of that node.
 - **Wrapping an existing package:** call its functions in the same order on the same data, so that results stay bit-identical, and prove it with a test that compares both on the sample (and a script for all of the user's data).
 ### Names
@@ -257,13 +258,14 @@ What makes a module pleasant from the first try, learned while building the UV a
 ### Results and messages
 - The number the user is after is a `key_result` (it is shown in the card's header and saved with the analysis), in the user's units and digits.
 - When a later step cannot be done, still return what could be done (the spectra without the steps) and report why with `diagnostic("error", ...)`; a warning names what the user should set.
-### Templates
-- A template reproduces the user's usual analysis completely: every node connected, the sample's numbers as analysis variables filled from the data folder (`fill`), the important groups open (`view.open`), the result node first (`view.order`).
-- Values that belong to one sample (file paths, the sample's numbers) are filled in from the folder; everything else is the graph's default and shared by all analyses made from the template.
-## The analysis and graph files (for reference)
-`tesselab/graphs/<name>.json`, the graph: `label`, `comment`, `vars` (default values), `var_pos`, `nodes` (instance name → `node` (full id), `version`, `schema`, `inputs`, `params` (the graph's values), optional `label`, optional `pos`: [x, y] in grid units of the graph window), `order`, `provenance` (`template`).
+### Procedures
+- A procedure reproduces the user's usual analysis completely: every node connected, the sample's numbers as analysis variables filled from the data (`fill`), the important groups open (`view.open`), the result node first (`view.order`).
+- Values that belong to one sample (file paths, the sample's numbers) are filled in from the data; everything else is the procedure's and the same for every experiment.
+- `recognize` is narrow enough that the user's other data are not offered (a folder of CSV files is everybody's).
+## The analysis file (for reference)
+Next to the data: `<experiment folder>/<procedure id>.tesselab.json`, or `<data file>.<procedure id>.tesselab.json` for a file experiment. It holds `tesselab` (the format, 2), `procedure` (its full id, `<module id>/<procedure id>`, or `user/<name>` for the user's own), `procedure_version` (the module's version when saved), `label`, `comment`, `params` (instance → the values this analysis sets itself: placeholders, values changed in it), `vars` (its values), `inputs` (instance → input → links to other analyses), `results` (key results at the last save), `view` (open groups), `provenance`, and `graph` only when the steps differ from the procedure's (edited in the graph window; or always, for an analysis made from no procedure): `vars` (default values), `nodes` (instance name → `node` (full id), `version`, `schema`, `inputs`, `params`, optional `label`, optional `pos`: [x, y] in grid units of the graph window, optional `off`), `order`. Links to other analyses: `"<path of the other analysis file>#<node>.<output>"`, relative to this file's folder, with `seen`: the fingerprint of that result at the last save. Unknown fields are kept.
 
-`tesselab/analyses/<label>.json`, the analysis: `label`, `comment`, `graph` (the graph file, relative to this file), `params` (instance → the values this analysis sets itself: data paths, placeholders, values changed in it), `vars` (its values), `inputs` (instance → input → links to other analyses), `results` (key results at the last save), `view` (open groups), `provenance`. An analysis without `graph` has its whole graph inside (`nodes`, `view.order`), as a template does. Links to other analyses: `"analyses/<file>.json#<node>.<output>"` (relative to the project's `tesselab/` folder), with `seen`: the fingerprint of that result at the last save. Unknown fields are kept.
+A user's own procedure (Save as procedure) is `~/.local/share/tesselab/procedures/<name>.json` on Linux: `name`, `based_on` (the module's procedure whose `recognize`, `detect` and `fill` it uses), `version`, `help`, `graph`.
 ## Checklist
 - [ ] `tesselab check <folder>` passes without errors; warnings are understood.
 - [ ] The PNGs in `check/` show what was asked: axis labels with units, sensible ranges, legends where needed.

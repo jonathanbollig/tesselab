@@ -102,7 +102,7 @@ def run_task(task) -> dict:
 
 
 def warm(specs):
-    """Import node classes in this worker ahead of time (the window does this when a project opens), so that the
+    """Import node classes in this worker ahead of time (the window does this when it starts), so that the
     first computation does not wait for imports. specs: dicts with folder, module_id, code_hash, class_spec."""
     import importlib
     # what scientific code imports on its first call (xarray's interp imports scipy.interpolate, ~0.3 s): ahead too

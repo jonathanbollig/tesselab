@@ -2,12 +2,18 @@
 The window: the explorer on the left, tabs of analyses side by side, menus and a command palette (Ctrl+Shift+P).
 
 A tab holds analyses (cards) next to each other; the linked ones (link button in their header) share the zoom of
-each plot kind, cursors and which groups are open. The window owns the project, the module registry, the engine and
+each plot kind, cursors and which groups are open. The window owns the module registry, the engine and
 the runner, and passes changes between them: a card changed -> the runner computes -> the cards show the results;
 an analysis changed -> the analyses that link to it compute again too.
 
-Saved windows (*.tesselab-session, JSON): the tabs, their analyses (paths relative to the session file), tab names,
-linked analyses, the current tab, the open groups are in the analysis files themselves.
+The window lists folders (the explorer scans them for the experiments the chosen procedures recognize) and opens
+experiments: an experiment's saved analysis, next to the data (procedures.analysis_path), or a new one made from the
+procedure. Nothing is written until the user saves.
+
+Saved views (*.tesselab-view, JSON): the listed folders, the chosen procedures, the tabs with their analyses (each as
+its procedure, experiment and analysis file, relative to the view file), tab names, linked analyses, the current tab.
+A view holds no values: those are in the analysis files. Closing the window or opening another view asks whether to
+save the view when it changed (or was never saved).
 """
 import atexit
 import json
@@ -18,16 +24,31 @@ import weakref
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
-from tesselab import project as projects, worker
+from tesselab import procedures as P, worker
 from tesselab.analysis import Analysis, AnalysisError, write_json
 from tesselab.engine import Engine, provenance
 from tesselab.gui import theme
 from tesselab.gui.card import AnalysisCard, Shared
-from tesselab.gui.explorer import Explorer
+from tesselab.gui.explorer import VIEW_SUFFIX, Explorer
 from tesselab.gui.runner import Runner
 from tesselab.gui.watch import Follow
 from tesselab.gui.widgets import message_box
 from tesselab.modules import Registry, user_module_folder
+
+
+def _as_list(value) -> list:
+    """A list kept in QSettings (one item comes back as a string, none as None)."""
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+def experiment_of(path, procedure_id) -> str | None:
+    """The experiment an analysis file next to the data belongs to (procedures.analysis_path, read backwards)."""
+    name = os.path.basename(path)
+    procedure = procedure_id.rpartition("/")[2]
+    if name == procedure + P.SUFFIX:
+        return os.path.dirname(path)
+    ending = f".{procedure}{P.SUFFIX}"
+    return path[:-len(ending)] if name.endswith(ending) else None
 
 
 class Tab(QtWidgets.QScrollArea):
@@ -44,8 +65,8 @@ class Tab(QtWidgets.QScrollArea):
         self.row = QtWidgets.QHBoxLayout(self.content)
         self.row.setContentsMargins(10, 0, 10, 0)
         self.row.setSpacing(10)
-        self.empty = QtWidgets.QLabel("Open an analysis from the explorer on the left (double-click), or make one: "
-                                      "File → New analysis from a template.", objectName="hint",
+        self.empty = QtWidgets.QLabel("Open an experiment from the explorer on the left (double-click). The explorer "
+                                      "lists what the chosen procedures recognize in your folders.", objectName="hint",
                                       alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
         self.row.addWidget(self.empty)
         self.setWidget(self.content)
@@ -274,14 +295,18 @@ def _detach(ref):
 
 
 class Window(QtWidgets.QMainWindow):
+    ask_to_save_view = True  # closing or opening another view asks whether to save the view (tests turn it off)
+
     def __init__(self, path=None, extra_modules=(), inline=False):
         super().__init__()
         self._active_card = None
         self.settings = QtCore.QSettings("tesselab", "tesselab")
         self.extra_modules = list(extra_modules)
         self.advanced = self.settings.value("advanced", False, type=bool)
-        self.project = None
-        self.registry = Registry(None, extra=self.extra_modules)
+        self.folders = []          # the folders the explorer lists
+        self.chosen = _as_list(self.settings.value("procedures", []))  # the chosen procedures (full ids)
+        self.view_path, self.view_saved = None, None  # the view opened or saved last, and its document then
+        self.registry = Registry(extra=self.extra_modules)
         self.engine = Engine(self.registry)
         self.runner = Runner(self.engine, inline=inline)  # inline: no worker processes (tests, tools)
         self.runner.updated.connect(self._results_arrived)
@@ -290,9 +315,13 @@ class Window(QtWidgets.QMainWindow):
         self.setWindowIcon(theme.app_icon())
         self.resize(1500, 950)
         self.explorer = Explorer()
-        self.explorer.open_analysis.connect(self.open_analysis)
-        self.explorer.new_from_data.connect(self.new_from_data)
-        self.explorer.open_session.connect(self.open_session)
+        self.explorer.open_experiment.connect(self.open_experiment)
+        self.explorer.open_view.connect(self.open_view)
+        self.explorer.save_procedure.connect(self._save_edited)
+        self.explorer.show_edited.connect(self._show_edited)
+        self.explorer.add_folder.connect(self.choose_folder)
+        self.explorer.remove_folder.connect(self.remove_folder)
+        self.explorer.choose_procedures.connect(self.choose_procedures)
         self.tabs = Tabs()
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(lambda i: (self._tab_changed(), self._update_explorer()))
@@ -322,12 +351,10 @@ class Window(QtWidgets.QMainWindow):
         self.show_explorer(self.explorer_action.isChecked())
         self.follow.set_on(self.follow_action.isChecked())
         self.new_tab()
+        self.runner.warm(self.registry)
+        self._update_explorer_state()
         if path:
             self.open_path(path)
-        else:
-            recent = self.recent_projects()
-            if recent and os.path.isdir(recent[0]):
-                self.open_project(recent[0])
 
     # --- the active card ---------------------------------------------------------------------------------------
     @property
@@ -391,19 +418,24 @@ class Window(QtWidgets.QMainWindow):
             return action
 
         file = bar.addMenu("File")
-        add(file, "Open project…", self.choose_project, "Ctrl+O")
-        self.recent_menu = file.addMenu("Recent projects")
+        add(file, "Add a folder…", self.choose_folder, "Ctrl+O")
+        self.recent_menu = file.addMenu("Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         file.addSeparator()
-        add(file, "New analysis from a template…", lambda: self.new_from_data(None, []), "Ctrl+N")
-        add(file, "Open analysis file…", self.choose_analysis)
+        add(file, "Choose procedures…", self.choose_procedures, "Ctrl+Shift+O")
+        self.procedure_menu = file.addMenu("Procedures")
+        self.procedure_menu.aboutToShow.connect(self._fill_procedures)
+        file.addSeparator()
+        add(file, "Open an analysis file…", self.choose_analysis)
+        add(file, "New analysis without a procedure", self.new_empty, "Ctrl+N")
         add(file, "Save", self.save_active, "Ctrl+S")
         add(file, "Save all", self.save_all, "Ctrl+Shift+S")
         add(file, "Export the analysis (PDF + JSON)…", lambda: self.export_card(self.active_card) if self.active_card
             else None, "Ctrl+E")
         file.addSeparator()
-        add(file, "Open saved window…", self.choose_session)
-        add(file, "Save window…", self.save_session)
+        add(file, "Open a view…", self.choose_view)
+        add(file, "Save the view", self.save_view, "Ctrl+Alt+S")
+        add(file, "Save the view as…", lambda: self.save_view(choose=True))
         file.addSeparator()
         add(file, "Quit", self.close, "Ctrl+Q")
         edit = bar.addMenu("Edit")
@@ -422,6 +454,8 @@ class Window(QtWidgets.QMainWindow):
         add(analysis, "Add a node…", lambda: self.active_card.add_in_graph() if self.active_card else None,
             "Ctrl+Shift+A")
         add(analysis, "Show the graph", lambda: self.active_card._show_graph() if self.active_card else None, "Ctrl+G")
+        add(analysis, "Save the steps as a procedure…",
+            lambda: self.active_card.save_procedure() if self.active_card else None)
         add(analysis, "Recompute everything", self.recompute_all, "F5")
         add(analysis, "Clear the disk cache", self.clear_cache)
         modules = bar.addMenu("Modules")
@@ -452,9 +486,10 @@ class Window(QtWidgets.QMainWindow):
         menus = add("menu", "Menus", lambda: self.menus.exec(menus.mapToGlobal(menus.rect().topRight())))
         self.explorer_button = add("sidebar", "Show or fold the explorer (Ctrl+B)", self.show_explorer, checkable=True)
         column.addSpacing(10)
-        add("folder", "Open project… (Ctrl+O)", lambda: self.choose_project())
-        recent = add("clock", "Recent projects",
+        add("folder", "Add a folder with your data… (Ctrl+O)", lambda: self.choose_folder())
+        recent = add("clock", "Recent views and folders",
                      lambda: self.recent_menu.exec(recent.mapToGlobal(recent.rect().topRight())))
+        add("graph", "Choose the procedures (Ctrl+Shift+O)", lambda: self.choose_procedures())
         add("save", "Save the active analysis (Ctrl+S)", lambda: self.save_active())
         add("save_all", "Save all (Ctrl+Shift+S)", lambda: self.save_all())
         column.addStretch(1)  # undo and redo are in each card's header: they act on that analysis
@@ -541,84 +576,170 @@ class Window(QtWidgets.QMainWindow):
         for card in self.cards():
             card.rebuild()
 
-    # --- projects ---------------------------------------------------------------------------------------------------
-    def recent_projects(self):
-        value = self.settings.value("recent_projects", [])
-        return [value] if isinstance(value, str) else list(value or [])
+    # --- folders and procedures ---------------------------------------------------------------------------------------
+    def recent(self, key):
+        return [p for p in _as_list(self.settings.value(key, [])) if os.path.exists(p)]
+
+    def _remember(self, key, path):
+        self.settings.setValue(key, ([path] + [p for p in self.recent(key) if p != path])[:10])
 
     def _fill_recent(self):
         self.recent_menu.clear()
-        for path in self.recent_projects():
-            self.recent_menu.addAction(path, lambda p=path: self.open_project(p))
-        if not self.recent_projects():
+        for path in self.recent("recent_views"):
+            self.recent_menu.addAction(f"{os.path.basename(path)[:-len(VIEW_SUFFIX)]}  –  {os.path.dirname(path)}",
+                                       lambda p=path: self.open_view(p))
+        if self.recent("recent_views") and self.recent("recent_folders"):
+            self.recent_menu.addSeparator()
+        for path in self.recent("recent_folders"):
+            self.recent_menu.addAction(path, lambda p=path: self.add_folder(p))
+        if not self.recent_menu.actions():
             self.recent_menu.addAction("(none yet)").setEnabled(False)
 
-    def choose_project(self):
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Open project (a folder with your data)",
-                                                          self.project.root if self.project else os.getcwd())
+    def _fill_procedures(self):
+        """File → Procedures: every procedure, checked if chosen (a click chooses it or not)."""
+        menu = self.procedure_menu
+        menu.clear()
+        for procedure in sorted(self.registry.procedures().values(), key=lambda p: (p.user, p.name.lower())):
+            action = menu.addAction(procedure.name + ("  (your own)" if procedure.user else ""))
+            action.setCheckable(True)
+            action.setChecked(procedure.full_id in self.chosen)
+            action.setToolTip(procedure.help)
+            action.toggled.connect(lambda on, i=procedure.full_id: self.set_chosen(
+                self.chosen + [i] if on else [c for c in self.chosen if c != i]))
+        if not menu.actions():
+            menu.addAction("(no procedure installed)").setEnabled(False)
+
+    def choose_procedures(self) -> bool:
+        """The popup: which procedures to work with (the last choice preselected)."""
+        from tesselab.gui.dialogs import ProcedureDialog
+        dialog = ProcedureDialog(self, self.registry, self.chosen)
+        if not dialog.exec():
+            return False
+        self.set_chosen(dialog.chosen())
+        return True
+
+    def set_chosen(self, chosen):
+        self.chosen = list(dict.fromkeys(chosen))
+        self.settings.setValue("procedures", self.chosen)
+        self._update_explorer_state()
+
+    def choose_folder(self):
+        start = self.folders[-1] if self.folders else os.path.expanduser("~")
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Add a folder with your data", start)
         if path:
-            self.open_project(path)
+            self.add_folder(path)
 
-    def open_path(self, path):
-        """A project folder, an analysis file or a saved window."""
+    def add_folder(self, path):
         path = os.path.abspath(path)
-        if path.endswith(".tesselab-session"):
-            root = projects.find_root(path)
-            if root:
-                self.open_project(root)
-            self.open_session(path)
-        elif path.endswith(".json"):
-            root = projects.find_root(path)
-            if root:
-                self.open_project(root)
-            self.open_analysis(path)
-        else:
-            self.open_project(path)
+        if path not in self.folders:
+            self.folders.append(path)
+        self._remember("recent_folders", path)
+        self._update_explorer_state()
+        self.explorer.show() if not self.explorer.isVisible() and self.explorer_action.isChecked() else None
 
-    def open_project(self, path):
-        root = projects.find_root(path)
-        if root is None:
-            answer = message_box(self, "Make it a project?",
-                                 f"{path} is no Tesselab project yet. Make it one? (A folder tesselab/ is created "
-                                 f"in it for your analyses; your data are not changed.)", ("Make it a project",
-                                                                                           "Cancel"))
-            if answer != 0:
-                return
-            projects.Project.create(path)
-            root = os.path.abspath(path)
-        if self.project is not None and self.project.root == root:
-            return
-        if self.project is not None and not self.close_all_tabs():
-            return
-        project = projects.Project(root)
-        trusted = False  # modules that appear later (a sync, a git pull) are not run unasked: reopen to be asked
-        if projects.has_own_modules(root):
-            state = projects.trust_state(root)
-            if state is None:
-                answer = message_box(self, "Modules in this project",
-                                     f"The project {project.name} contains modules (tesselab/modules/). Modules are "
-                                     f"Python code: run them only if you trust where the project comes from.",
-                                     ("Run its modules", "Do not run them"), default=1, icon="warning")
-                trusted = answer == 0
-                projects.set_trust(root, trusted)
-            else:
-                trusted = state == "trusted"
-        self.project = project
-        self.registry = Registry(root, extra=self.extra_modules, trusted=trusted)
-        self.engine = Engine(self.registry, project)
-        self.runner.drop_pending()  # late results of the old project's tasks must not reach the new engine
-        self.runner.engine = self.engine
-        self.explorer.set_project(project, self.registry)
-        self.runner.warm(self.registry)
-        recent = [root] + [p for p in self.recent_projects() if p != root]
-        self.settings.setValue("recent_projects", recent[:10])
-        self.setWindowTitle(f"Tesselab · {project.name}")
+    def remove_folder(self, path):
+        self.folders = [f for f in self.folders if f != path]
+        self._update_explorer_state()
+
+    def _update_explorer_state(self):
+        extra = [os.path.dirname(self.view_path)] if self.view_path else []
+        self.explorer.set_state(self.registry, self.folders, self.chosen, extra)
+        self._update_explorer()
         problems = [f"{m.name}: {'; '.join(m.problems)}" for m in self.registry.modules.values() if m.problems]
         if self.registry.errors or problems:
             self.statusBar().showMessage("Some modules cannot be used: Modules → Modules… shows why.", 15000)
+
+    def open_path(self, path):
+        """A data folder, an analysis file or a saved view (the command line, or a file dropped on the window)."""
+        path = os.path.abspath(path)
+        if path.endswith(VIEW_SUFFIX):
+            self.open_view(path)
+        elif path.endswith(".json"):
+            self.open_analysis(path)
+        elif os.path.isdir(path):
+            self.add_folder(path)
         else:
-            self.statusBar().showMessage(f"Opened {root}", 5000)
-        self.follow.schedule()
+            message_box(self, "Cannot open", f"{path} is no folder, analysis file or view.", icon="warning")
+
+    def start(self, path=None):
+        """After the window is shown (app.py): the procedures popup, unless a view or an analysis was opened."""
+        if path:
+            self.open_path(path)
+        if not (path and (path.endswith(VIEW_SUFFIX) or path.endswith(".json"))):
+            self.choose_procedures()
+
+    def open_experiment(self, procedure_id, experiment, tab=None):
+        """An experiment worked through a procedure: its saved analysis if there is one, else a new one (unsaved
+        until saved, next to the data)."""
+        try:
+            procedure = self.registry.procedure(procedure_id)
+        except KeyError as error:
+            message_box(self, "Cannot open", str(error), icon="warning")
+            return None
+        path = P.analysis_path(procedure, experiment)
+        for card in self.cards():  # open already (maybe not saved yet)
+            if card.analysis.path and os.path.abspath(card.analysis.path) == path:
+                return self.open_analysis(path, tab)
+        if os.path.isfile(path):
+            return self.open_analysis(path, tab)
+        try:
+            analysis = P.new_analysis(self.registry, procedure_id, experiment)
+        except Exception as error:
+            traceback.print_exc()
+            message_box(self, "The procedure failed", f"{type(error).__name__}: {error}", icon="warning")
+            return None
+        card = self.show_analysis(analysis, tab)
+        card.undo_steps.clear()
+        card.saved_content = None  # new: unsaved until saved
+        card.update_header()
+        self._update_tab_titles()
+        return card
+
+    def new_empty(self):
+        """An analysis without a procedure: nodes are added in the graph window; saving asks where."""
+        card = self.show_analysis(P.empty_analysis("New analysis"))
+        card.saved_content = None
+        card.update_header()
+        card._show_graph()
+
+    # --- edited procedures ---------------------------------------------------------------------------------------------
+    def steps_changed(self, analysis):
+        """An edit or an undo may have changed an analysis's steps: the explorer lists the edited ones."""
+        self.explorer.set_edited(self._edited())
+
+    def _edited(self):
+        found, seen = [], set()
+        for card in self.cards():
+            analysis = card.analysis
+            if id(analysis) in seen or not analysis.procedure:
+                continue
+            seen.add(id(analysis))
+            if analysis.edited:
+                found.append((analysis.procedure["id"], analysis.label, str(id(analysis))))
+        return found
+
+    def _card_by_key(self, key):
+        return next((c for c in self.cards() if str(id(c.analysis)) == key), None)
+
+    def _save_edited(self, key):
+        card = self._card_by_key(key)
+        if card is not None:
+            card.save_procedure()
+
+    def _show_edited(self, key):
+        card = self._card_by_key(key)
+        if card is not None:
+            self.tabs.setCurrentWidget(self.tab_of(card))
+            self.active_card = card
+
+    def procedure_saved(self, full_id):
+        """A procedure of the user's own was saved: it is chosen, so the explorer lists what it recognizes."""
+        procedure = self.registry.procedure(full_id)
+        if full_id not in self.chosen:
+            self.chosen.append(full_id)
+            self.settings.setValue("procedures", self.chosen)
+        self._update_explorer_state()
+        self.statusBar().showMessage(f"Saved the procedure {procedure.name} ({procedure.path}).", 8000)
 
     # --- tabs and cards -------------------------------------------------------------------------------------------
     def new_tab(self, name=None) -> Tab:
@@ -711,11 +832,28 @@ class Window(QtWidgets.QMainWindow):
         if existing is not None:
             return self.show_analysis(existing, target)
         try:
-            analysis = Analysis.load(path, self.engine.graphs)  # open analyses share their graph files
+            analysis = Analysis.load(path, self.registry)
         except (AnalysisError, OSError) as error:
             message_box(self, "Cannot open", str(error), icon="warning")
             return None
+        if analysis.version_change and not self._accept_version(analysis):
+            return None
         return self.show_analysis(analysis, target)
+
+    def _accept_version(self, analysis) -> bool:
+        """A file saved with another version of its procedure: results may change, so ask before opening it."""
+        saved, now = analysis.version_change
+        try:
+            name = self.registry.procedure(analysis.procedure["id"]).name
+        except KeyError:
+            name = analysis.procedure["id"]
+        steps = ("Its steps are its own (edited) and stay as saved, but the nodes are the new version's."
+                 if analysis.edited else
+                 f"Its steps and default values now come from version {now}; its own values stay.")
+        text = (f"{analysis.label} was saved with {name} {saved}; version {now} is installed now.\n\n{steps} "
+                f"Its results may differ from the ones saved. Saving it records version {now}.")
+        return message_box(self, "Another version of the procedure", text,
+                           (f"Open with {now}", "Cancel"), default=0, icon="warning") == 0
 
     def show_analysis(self, analysis, tab=None):
         card = AnalysisCard(self, analysis)
@@ -773,27 +911,24 @@ class Window(QtWidgets.QMainWindow):
 
     def _update_explorer(self):
         tab = self.tabs.currentWidget()
-        self.explorer.set_open([c.analysis.path for c in tab.cards] if tab else [])
+        self.explorer.set_open([c.analysis.path for c in tab.cards] + [self.view_path] if tab else [])
+        self.explorer.set_edited(self._edited())
+
+    def open_files(self) -> list[str]:
+        """The analysis files the window knows: the open analyses and the saved ones the explorer lists (a link to
+        another analysis chooses from these)."""
+        found = [c.analysis.path for c in self.cards() if c.analysis.path and os.path.isfile(c.analysis.path)]
+        known = self.registry.procedures()
+        for full_id, experiments in self.explorer.found.items():
+            if full_id in known:
+                found += [p for p in (P.analysis_path(known[full_id], e) for e in experiments) if os.path.isfile(p)]
+        return list(dict.fromkeys(os.path.abspath(p) for p in found))
 
     # --- computing --------------------------------------------------------------------------------------------------
     def _card_changed(self, card):
         self.runner.request(card.analysis, fresh=False)  # an edit changes no file on disk
         self._request_linking(card.analysis)
         self.follow.schedule()  # a path parameter may have changed
-
-    def graph_changed(self, analysis, recompute=True, redraw=True):
-        """An edit in `analysis` changed its shared graph file: the other open analyses using it take the change
-        over (keeping their own values) and are recomputed (unless the edit changes no result, e.g. a node moved)."""
-        for other in self.engine.sharing(analysis):
-            nodes_before = list(other.nodes)
-            other.pull_graph()
-            cards = self.cards_of(other)
-            if list(other.nodes) != nodes_before:
-                for card in cards:
-                    card.rebuild()
-            for i, card in enumerate(cards):
-                card._after_change(recompute=recompute and i == 0, redraw=redraw)
-        self._update_tab_titles()
 
     def _request_linking(self, analysis):
         """Recompute the open analyses that link to this one (it changed, or it was closed: its links read the
@@ -823,10 +958,8 @@ class Window(QtWidgets.QMainWindow):
             self.runner.request(card.analysis)
 
     def clear_cache(self):
-        if self.project is None:
-            return
         from tesselab import cache
-        cache.clear(self.project.root)
+        cache.clear(self.engine.cache_folder)
         self.statusBar().showMessage("The disk cache is cleared; results are computed again when needed.", 5000)
 
     def view_changed(self, card):
@@ -906,45 +1039,10 @@ class Window(QtWidgets.QMainWindow):
                     break
         return found
 
-    # --- new analyses ----------------------------------------------------------------------------------------------
-    def new_from_data(self, folder, templates):
-        from tesselab.gui.dialogs import TemplateDialog
-        from tesselab.templates import empty_analysis, new_analysis
-        if self.project is None:
-            message_box(self, "No project", "Open a project first (File → Open project…).", icon="info")
-            return
-        choices = [self.registry.template(t) for t in templates]
-        if folder and len(choices) == 1:
-            template_id, label = choices[0].full_id, os.path.basename(folder)
-        else:
-            dialog = TemplateDialog(self, self.registry, self.project.root, folder, choices or None)
-            if not dialog.exec() or not dialog.choice:
-                return
-            template_id, folder, label = dialog.choice
-        try:
-            if template_id:
-                analysis = new_analysis(self.registry, self.project, template_id, folder, label or None,
-                                        graphs=self.engine.graphs)
-            else:
-                analysis = empty_analysis(self.project, label or "New analysis", graphs=self.engine.graphs)
-            taken = {os.path.abspath(c.analysis.path) for c in self.cards() if c.analysis.path}
-            while analysis.path in taken:  # an open analysis that is not saved yet has the same name
-                analysis.path = analysis.path.removesuffix(".json") + " (new).json"
-        except Exception as error:
-            traceback.print_exc()
-            message_box(self, "The template failed", f"{type(error).__name__}: {error}", icon="warning")
-            return
-        if not analysis.doc["view"].get("open"):  # the template says which groups are open; else the last node
-            analysis.doc["view"]["open"] = list(analysis.doc["view"]["order"])[-1:]
-        card = self.show_analysis(analysis)
-        card.undo_steps.clear()
-        card.saved_content = None  # new: unsaved until saved
-        card.update_header()
-        self._update_tab_titles()
-
     def choose_analysis(self):
-        start = self.project.folder("analyses") if self.project else os.getcwd()
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open analysis", start, "Analyses (*.json)")
+        start = self.folders[-1] if self.folders else os.getcwd()
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open an analysis file", start,
+                                                        f"Analyses (*{P.SUFFIX} *.json)")
         if path:
             self.open_path(path)
 
@@ -966,18 +1064,15 @@ class Window(QtWidgets.QMainWindow):
             message_box(self, "Read-only", "This analysis was written by a newer Tesselab and cannot be saved here.",
                         icon="warning")
             return False
-        if analysis.path is None:
-            if self.project is None:
-                path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save analysis", os.getcwd(), "*.json")
-                if not path:
-                    return False
-                analysis.path = path
-            else:
-                analysis.path = self.project.new_analysis_path(analysis.label)
+        if analysis.path is None:  # no procedure: the user says where
+            start = os.path.join(self.folders[-1] if self.folders else os.getcwd(),
+                                 P.procedure_file_name(analysis.label) + P.SUFFIX)
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save the analysis", start, f"Analyses (*{P.SUFFIX})")
+            if not path:
+                return False
+            analysis.path = os.path.abspath(path if path.endswith(P.SUFFIX) else path.removesuffix(".json") + P.SUFFIX)
         if analysis.changed_on_disk():
             files = os.path.basename(analysis.path)
-            if analysis.graph is not None and analysis.graph.changed_on_disk():
-                files = f"The graph file {os.path.basename(analysis.graph.path)}"
             if message_box(self, "Changed elsewhere", f"{files} was changed outside this window since it was opened "
                            f"or saved here (another Tesselab window or a sync client). Saving overwrites those "
                            f"changes.", ("Overwrite", "Cancel"), default=1, icon="warning") != 0:
@@ -986,16 +1081,13 @@ class Window(QtWidgets.QMainWindow):
             self.engine.remember_links(analysis)
             self.engine.store_results(analysis, self.runner.results(analysis))
             analysis.doc["provenance"] = provenance(self.registry, analysis)
+            self.follow.saved(analysis.path)
             analysis.save()
         except Exception as error:
             message_box(self, "Not saved", f"{type(error).__name__}: {error}", icon="warning")
             return False
         self.engine.register(analysis)
         card.mark_saved()
-        for other in self.engine.sharing(analysis):  # their graph is saved now too
-            for c in self.cards_of(other):
-                c.update_header()
-                c.saved_changed.emit(c)
         self.runner.request(analysis)  # the link warnings are gone now
         self.explorer.refresh()
         self._update_explorer()
@@ -1006,8 +1098,7 @@ class Window(QtWidgets.QMainWindow):
         if card is None:
             return
         from tesselab import export
-        default = os.path.join(self.project.root if self.project else os.getcwd(), "exports",
-                               f"{export.file_name(card.analysis.label)}.pdf")
+        default = os.path.join(card.base_folder or os.getcwd(), "exports", f"{export.file_name(card.analysis.label)}.pdf")
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export (PDF, with a JSON of the plotted data next to "
                                                               "it)", default, "PDF (*.pdf)")
         if not path:
@@ -1028,63 +1119,134 @@ class Window(QtWidgets.QMainWindow):
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
 
-    # --- sessions ---------------------------------------------------------------------------------------------------
-    def save_session(self):
-        start = self.project.folder("sessions") if self.project else os.getcwd()
-        os.makedirs(start, exist_ok=True)
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save window", os.path.join(start, "window.tesselab-session"),
-                                                        "Saved windows (*.tesselab-session)")
-        if not path:
-            return
-        if not path.endswith(".tesselab-session"):
-            path += ".tesselab-session"
-        self.write_session(path)
-        self.explorer.refresh()
-        self.statusBar().showMessage(f"Saved the window to {path}", 4000)
-
-    def write_session(self, path):
+    # --- views ---------------------------------------------------------------------------------------------------
+    def view_doc(self, path) -> dict:
+        """The window as a view file at `path` holds it (paths relative to its folder)."""
         base = os.path.dirname(os.path.abspath(path))
+
+        def rel(p):
+            return os.path.relpath(p, base).replace("\\", "/")
         tabs = []
         for i in range(self.tabs.count()):
             tab = self.tabs.widget(i)
-            tabs.append({"name": tab.name,
-                         "analyses": [os.path.relpath(c.analysis.path, base).replace("\\", "/")
-                                      for c in tab.cards if c.analysis.path],
-                         "linked": [os.path.relpath(c.analysis.path, base).replace("\\", "/")
-                                    for c in tab.linked() if c.analysis.path]})
-        write_json(path, {"tesselab_session": 1, "tabs": tabs, "current": self.tabs.currentIndex()})
+            entries = []
+            for card in tab.cards:
+                analysis = card.analysis
+                if not analysis.path:
+                    continue  # not saved and made from no procedure: nowhere to find it again
+                entry = {"file": rel(analysis.path)}
+                if analysis.procedure:
+                    entry["procedure"] = analysis.procedure["id"]
+                    experiment = experiment_of(analysis.path, analysis.procedure["id"])
+                    if experiment:
+                        entry["experiment"] = rel(experiment)
+                if card.link_button.isChecked():
+                    entry["linked"] = True
+                entries.append(entry)
+            tabs.append({"name": tab.name, "analyses": entries})
+        return {"tesselab_view": 1, "folders": [rel(f) for f in self.folders], "procedures": list(self.chosen),
+                "tabs": tabs, "current": self.tabs.currentIndex()}
 
-    def choose_session(self):
-        start = self.project.folder("sessions") if self.project else os.getcwd()
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open saved window", start,
-                                                        "Saved windows (*.tesselab-session)")
+    def view_unsaved(self) -> bool:
+        """Whether the window shows something a view would keep and that is not saved as a view."""
+        if not any(True for _ in self.cards()):
+            return False
+        return self.view_path is None or self.view_doc(self.view_path) != self.view_saved
+
+    def save_view(self, choose=False) -> bool:
+        path = self.view_path
+        if choose or path is None:
+            start = path or os.path.join(self.folders[0] if self.folders else os.getcwd(), "view" + VIEW_SUFFIX)
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save the view", start,
+                                                            f"Views (*{VIEW_SUFFIX})")
+            if not path:
+                return False
+            if not path.endswith(VIEW_SUFFIX):
+                path += VIEW_SUFFIX
+        try:
+            self.write_view(path)
+        except OSError as error:
+            message_box(self, "Not saved", str(error), icon="warning")
+            return False
+        self.statusBar().showMessage(f"Saved the view to {path}", 4000)
+        return True
+
+    def write_view(self, path):
+        path = os.path.abspath(path)
+        doc = self.view_doc(path)
+        self.follow.saved(path)
+        write_json(path, doc)
+        self.view_path, self.view_saved = path, doc
+        self._remember("recent_views", path)
+        self._update_explorer_state()
+
+    def _ask_save_view(self) -> bool:
+        """Before the window closes or another view replaces this one: save the view? False: cancelled."""
+        if not self.ask_to_save_view or not self.view_unsaved():
+            return True
+        if self.view_path:
+            text = f"The view {os.path.basename(self.view_path)[:-len(VIEW_SUFFIX)]} has changed. Save it?"
+            buttons = ("Save the view", "Don't save", "Cancel")
+        else:
+            text = "Save what this window shows (folders, procedures, tabs) as a view, to open it again later?"
+            buttons = ("Save as a view…", "Don't save", "Cancel")
+        answer = message_box(self, "Save the view?", text, buttons, default=0, icon="info")
+        if answer == 0:
+            return self.save_view()
+        return answer == 1
+
+    def choose_view(self):
+        start = os.path.dirname(self.view_path) if self.view_path else (self.folders[-1] if self.folders
+                                                                         else os.getcwd())
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open a view", start, f"Views (*{VIEW_SUFFIX})")
         if path:
-            self.open_path(path)
+            self.open_view(path)
 
-    def open_session(self, path):
+    def open_view(self, path):
+        path = os.path.abspath(path)
         try:
             with open(path, encoding="utf-8") as f:
-                session = json.load(f)
-        except (OSError, json.JSONDecodeError) as error:
-            message_box(self, "Cannot open", str(error), icon="warning")
+                view = json.load(f)
+            if not isinstance(view, dict) or "tabs" not in view:
+                raise ValueError("not a view file")
+        except (OSError, ValueError) as error:
+            message_box(self, "Cannot open", f"{path}: {error}", icon="warning")
             return
-        if not self.close_all_tabs():
+        if not self._ask_save_view() or not self.close_all_tabs():
             return
-        base = os.path.dirname(os.path.abspath(path))
-        first = True
-        for entry in session.get("tabs", []):
+        base = os.path.dirname(path)
+
+        def full(p):
+            return os.path.normpath(os.path.join(base, p))
+        self.view_path = path
+        self.folders = [full(f) for f in view.get("folders", [])]
+        if view.get("procedures"):
+            self.chosen = list(view["procedures"])
+            self.settings.setValue("procedures", self.chosen)
+        self._update_explorer_state()
+        missing, first = [], True
+        for entry in view.get("tabs", []):
             tab = self.current_tab() if first else self.new_tab()
             first = False
             tab.name = entry.get("name")
-            linked = {os.path.normpath(os.path.join(base, p)) for p in entry.get("linked", [])}
-            for relative in entry.get("analyses", []):
-                full = os.path.normpath(os.path.join(base, relative))
-                if os.path.isfile(full):
-                    card = self.open_analysis(full, tab)
-                    if card is not None and full in linked:
-                        card.link_button.setChecked(True)
-        self.tabs.setCurrentIndex(min(session.get("current", 0), self.tabs.count() - 1))
+            for item in entry.get("analyses", []):
+                file = full(item["file"]) if item.get("file") else None
+                card = None
+                if file and os.path.isfile(file):
+                    card = self.open_analysis(file, tab)
+                elif item.get("procedure") and item.get("experiment") and os.path.exists(full(item["experiment"])):
+                    card = self.open_experiment(item["procedure"], full(item["experiment"]), tab)
+                else:
+                    missing.append(item.get("file") or item.get("experiment") or "?")
+                if card is not None and item.get("linked"):
+                    card.link_button.setChecked(True)
+        self.tabs.setCurrentIndex(min(view.get("current", 0), self.tabs.count() - 1))
         self._update_tab_titles()
+        self._remember("recent_views", path)
+        self.view_saved = self.view_doc(path)
+        self._update_explorer()
+        if missing:
+            message_box(self, "Not found", "These analyses were not found:\n" + "\n".join(missing), icon="warning")
 
     # --- modules ----------------------------------------------------------------------------------------------------
     def show_modules(self):
@@ -1102,7 +1264,7 @@ class Window(QtWidgets.QMainWindow):
         for card in self.cards():
             card.rebuild()
             self.runner.request(card.analysis)
-        self.explorer.refresh()
+        self._update_explorer_state()
         self.follow.schedule()
         self.statusBar().showMessage("Modules reloaded.", 4000)
 
@@ -1123,7 +1285,7 @@ class Window(QtWidgets.QMainWindow):
                 card.rebuild()
         for analysis in {id(card.analysis): card.analysis for card in self.cards()}.values():
             self.runner.request(analysis)
-        self.explorer.refresh()
+        self._update_explorer_state()
 
     def data_changed(self, analyses) -> list:
         """Files that these analyses read changed on disk: they are computed again (the new file stamps give the
@@ -1168,7 +1330,7 @@ class Window(QtWidgets.QMainWindow):
 
     # --- closing ----------------------------------------------------------------------------------------------------
     def closeEvent(self, event):
-        if not self._confirm_unsaved(list(self.cards())):
+        if not self._confirm_unsaved(list(self.cards())) or not self._ask_save_view():
             event.ignore()
             return
         self.follow.set_on(False)

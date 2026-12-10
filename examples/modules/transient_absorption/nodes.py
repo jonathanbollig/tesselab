@@ -289,7 +289,7 @@ class GlobalFitView(tesselab.View):
                     RangeSelect("fit_range", plots=["kinetic"])]
 
 
-# --- template ----------------------------------------------------------------------------------------------------------
+# --- procedure ---------------------------------------------------------------------------------------------------------
 def _looks_like_matrix(path):
     try:
         with open(path, encoding="utf-8-sig") as f:
@@ -317,7 +317,9 @@ def detect(folder):
     return bool(_matrices(folder))
 
 
-def fill_template(folder, project):
+def fill_template(folder, base):
+    """The procedure's placeholders for an experiment folder: the first ΔA matrix in it, relative to `base` (where
+    the analysis file lies)."""
     matrices = _matrices(folder)
     path = matrices[0] if matrices else folder
-    return {"name": os.path.basename(folder), "file": os.path.relpath(path, project).replace("\\", "/")}
+    return {"name": os.path.basename(folder), "file": os.path.relpath(path, base).replace("\\", "/")}

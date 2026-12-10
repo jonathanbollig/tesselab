@@ -1,7 +1,9 @@
 """
 The graph window of an analysis: a window of its own with the graph as an editable drawing on a dot grid, a small
 toolbar above it and an inspector beside it (inspector.py: the selected node's inputs and parameters, or the
-analysis's graph file and variables when nothing is selected).
+analysis's procedure and variables when nothing is selected). It is where the steps of an analysis are seen, to
+understand what happens, and changed: an analysis whose steps differ from its procedure's is an edited procedure,
+which can be saved as a procedure of the user's own.
 
 The drawing: each node a box, shaded by its kind (readers bluish, compute nodes plain, views greenish: input,
 computation, output; views stand in the last column, a view switched off is faint), with status dot, name, instance
@@ -23,8 +25,8 @@ into view, Ctrl+A selects all, Esc cancels, Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+
 arrows), Ctrl+S saves, Ctrl+B folds the side panel. The window opens at a readable zoom (READABLE); scroll bars
 show where the rest of the graph is.
 
-Every edit goes through the AnalysisCard (set_input, add_node, edit, ...), so undo, the other cards of the analysis,
-the other analyses sharing its graph file and recomputation follow. Nodes without a stored position are placed in
+Every edit goes through the AnalysisCard (set_input, add_node, edit, ...), so undo, the other cards of the analysis
+and recomputation follow. Nodes without a stored position are placed in
 columns by dependency; the first move stores every position (in grid units, see graph.py).
 """
 import copy
@@ -374,6 +376,18 @@ def _status_color(level):
 
 
 # --- items ---------------------------------------------------------------------------------------------------------
+
+def procedure_text(card) -> str:
+    """Which procedure an analysis's steps come from, and whether they were changed ("TA global analysis, edited")."""
+    analysis = card.analysis
+    if not analysis.procedure:
+        return "no procedure: the steps are in the analysis file"
+    try:
+        name = card.engine.registry.procedure(analysis.procedure["id"]).name
+    except KeyError:
+        name = f"{analysis.procedure['id']} (not installed)"
+    return f"procedure {name}" + (", edited" if analysis.edited else "")
+
 class Box(QtWidgets.QGraphicsPathItem):
     """A node (name set; movable) or a linked analysis (name None, dashed, fixed): status dot, title and the time at
     the right, input ports on the left edge and output ports on the right (each name with its size under it), then a
@@ -1237,7 +1251,7 @@ class GraphDialog(QtWidgets.QDialog):
                            entry.get("off"), sorted(k for k, v in entry.get("params", {}).items() if is_var(v))]
         return json.dumps([nodes, sorted(analysis.vars), analysis.doc.get("var_pos"),
                            analysis.doc["view"].get("order"), theme.current().get("name"),
-                           analysis.graph.path if analysis.graph else None], sort_keys=True, default=str)
+                           (analysis.procedure or {}).get("id")], sort_keys=True, default=str)
 
     def _level(self, name, results, running):
         result = results.get(name)
@@ -1265,17 +1279,9 @@ class GraphDialog(QtWidgets.QDialog):
     def _update_title(self):
         analysis = self.card.analysis
         self.setWindowTitle(f"Graph: {analysis.label}" + (" •" if self.card.is_unsaved() else ""))
-        graph = analysis.graph
-        if graph is None:
-            self.file_label.setText("graph in the analysis file")
-            self.file_label.setToolTip("The graph is saved in the analysis file. Right-click empty space → Graph "
-                                       "file, to share it with other analyses.")
-        else:
-            others = [a.label for a in self.card.engine.sharing(analysis)]
-            self.file_label.setText(f"graph file {os.path.basename(graph.path)}"
-                                    + (f" · shared with {', '.join(others)}" if others else ""))
-            self.file_label.setToolTip(f"{graph.path}\nEvery analysis that uses this file has these nodes and "
-                                       f"connections; changes here change them all.")
+        self.file_label.setText(procedure_text(self.card))
+        self.file_label.setToolTip("The procedure these steps come from. Changing them here changes this analysis "
+                                   "only; right-click empty space to save them as a procedure of your own.")
 
     def zoom_changed(self):
         self.zoom_label.setText(f"{self.view.transform().m11() * 100:.0f} %")
@@ -2125,24 +2131,11 @@ class GraphDialog(QtWidgets.QDialog):
         menu.addAction("Arrange automatically", self.arrange)
         menu.addAction("Fit to the window\tHome", self.fit)
         menu.addSeparator()
-        self.fill_graph_file_menu(menu.addMenu("Graph file"))
+        menu.addAction("Save the steps as a procedure…", self.card.save_procedure).setEnabled(
+            bool(self.card.analysis.procedure))
         menu.addSeparator()
         menu.addAction("Undo\tCtrl+Z", self.card.undo).setEnabled(bool(self.card.undo_steps))
         menu.addAction("Redo\tCtrl+Shift+Z", self.card.redo).setEnabled(bool(self.card.redo_steps))
-
-    def fill_graph_file_menu(self, menu):
-        graph = self.card.analysis.graph
-        if graph is None:
-            menu.addAction("The graph is in the analysis file").setEnabled(False)
-            menu.addAction("Share it in a graph file of its own…", self.card.share_graph)
-        else:
-            others = [a.label for a in self.card.engine.sharing(self.card.analysis)]
-            menu.addAction(f"{os.path.basename(graph.path)}" + (f" (shared with {', '.join(others)})"
-                                                                 if others else "")).setEnabled(False)
-            menu.addAction("Use a separate copy of this graph…", self.card.share_graph)
-            menu.addAction("Open the graph file", lambda: QtGui.QDesktopServices.openUrl(
-                QtCore.QUrl.fromLocalFile(graph.path)))
-        menu.addAction("Use another graph file…", self.card.choose_graph_file)
 
     # --- editing -------------------------------------------------------------------------------------------------
     def search_here(self):
@@ -2301,11 +2294,6 @@ class GraphDialog(QtWidgets.QDialog):
             if new in analysis.vars or not new.replace("_", "a").isalnum() or new[0].isdigit():
                 self.show_message(f"{new!r} is taken or not a name (letters, digits and _).")
                 return
-            if self.card.engine.sharing(analysis):  # their sample values would stay under the old name and be lost
-                self.show_message("Other open analyses use this graph file: close them first, or use a separate copy "
-                                  "of the graph. A renamed variable would lose their values.")
-                return
-
             def change():
                 analysis.vars[new] = analysis.vars.pop(var)
                 for entry in analysis.nodes.values():

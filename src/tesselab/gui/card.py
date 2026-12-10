@@ -14,9 +14,9 @@ parameters through set_param(), the same way as typing does, so they are undoabl
 An analysis can be open in several tabs: its cards show the same in-memory analysis and share one undo history and
 one saved state (Shared); an edit in one card appears in all of them. Which groups are open is each card's own.
 
-With a shared graph file (graph.py) an edit that changes the graph reaches the other open analyses using it
-(Window.graph_changed). An undo step remembers the graph before and after its edit: undoing it puts the graph back
-only if no other analysis changed the graph since; otherwise only this analysis's own values go back.
+An analysis made from a procedure marks the values it sets itself (filled in from its data, or changed here) in its
+forms; a right click gives the procedure's value back. When its steps are changed in the graph window, the explorer
+shows it as an edited procedure, which can be saved as a procedure of the user's own (save_procedure).
 """
 import json
 import os
@@ -29,7 +29,7 @@ from PySide6.QtCore import Qt
 from tesselab import params as P
 from tesselab.analysis import CycleError, Source
 from tesselab.engine import Key, node_kind
-from tesselab.graph import clone, is_var
+from tesselab.graph import is_var
 from tesselab.gui import theme
 from tesselab.gui.forms import ParamForm
 from tesselab.gui.plots import CursorItem, PickHandler, PlotView, RangeItem
@@ -241,7 +241,7 @@ class NodeGroup(QtWidgets.QWidget):
             self.settings_layout.addWidget(label)
         if self.cls.params:
             self.form = ParamForm([p for p in self.cls.params if not p.redraw or not self._in_plot_settings(p.name)],
-                                  self.entry.get("params", {}), card.analysis.vars, card.project_root,
+                                  self.entry.get("params", {}), card.analysis.vars, card.base_folder,
                                   advanced=card.window.advanced)
             card.connect_form(self.form, self.name)
             self.settings_layout.addWidget(self.form)
@@ -272,7 +272,7 @@ class NodeGroup(QtWidgets.QWidget):
                 p = P.find(self.cls.params, name)
                 if p is None:
                     continue
-                form = ParamForm([p], self.entry.get("params", {}), self.card.analysis.vars, self.card.project_root)
+                form = ParamForm([p], self.entry.get("params", {}), self.card.analysis.vars, self.card.base_folder)
                 form.changed.connect(lambda n, v: self.card.set_param(self.name, n, v))
                 form.var_changed.connect(self.card.set_var)
                 settings.append(form)
@@ -537,11 +537,15 @@ class AnalysisCard(QtWidgets.QFrame):
     _job_done = QtCore.Signal(str, object, object)     # node, action, future: a job action finished (worker thread)
     link_toggled = QtCore.Signal(object, bool)
 
+    @property
+    def base_folder(self):
+        """The folder relative paths of this analysis are relative to: the one its file lies in, next to the data."""
+        return os.path.dirname(self.analysis.path) if self.analysis.path else None
+
     def __init__(self, window, analysis):
         super().__init__(objectName="card")
         self.window, self.analysis = window, analysis
         self.engine, self.runner = window.engine, window.runner
-        self.project_root = window.project.root if window.project else None
         self.shared = window.shared_of(analysis)
         self.shared.cards.append(self)
         self._waiting_drag = None  # the newest step of a dragged cursor that waits for the one being computed
@@ -670,8 +674,9 @@ class AnalysisCard(QtWidgets.QFrame):
         menu.addAction("Edit comment…", self._edit_comment)
         menu.addAction("Open the analysis file", lambda: QtGui.QDesktopServices.openUrl(
             QtCore.QUrl.fromLocalFile(self.analysis.path)) if self.analysis.path else None)
-        menu.addAction("Open the graph file", lambda: QtGui.QDesktopServices.openUrl(
-            QtCore.QUrl.fromLocalFile(self.analysis.graph.path)) if self.analysis.graph else None)
+        menu.addAction("Show the data folder", lambda: QtGui.QDesktopServices.openUrl(
+            QtCore.QUrl.fromLocalFile(self.base_folder)) if self.base_folder else None)
+        menu.addAction("Save the steps as a procedure…", self.save_procedure)
         more.setMenu(menu)
         row.addWidget(more)
         close = theme.icon_button("close", "Close this analysis")
@@ -722,8 +727,7 @@ class AnalysisCard(QtWidgets.QFrame):
         return [c for c in self.shared.cards if c is not self]
 
     def is_unsaved(self):
-        graph = self.analysis.graph
-        return self.analysis.state() != self.shared.saved_content or (graph is not None and graph.is_dirty())
+        return self.analysis.state() != self.shared.saved_content
 
     def set_active(self, active):
         """The active card (Ctrl+S, Ctrl+Z, ... act on it): its border in the accent color."""
@@ -776,101 +780,29 @@ class AnalysisCard(QtWidgets.QFrame):
         from tesselab.gui.graph_view import GraphDialog
         return GraphDialog.show_for(self, search=True)
 
-    # --- the graph file -----------------------------------------------------------------------------------------
-    def share_graph(self):
-        """Put the graph in a new graph file of its own (sharing an analysis's graph, or a separate copy of a shared
-        one), which other analyses can then use."""
-        from tesselab.graph import Graph
-        project = self.window.project
-        if project is None:
-            message_box(self, "No project", "Graph files live in a project (tesselab/graphs).", icon="info")
+    # --- the procedure -------------------------------------------------------------------------------------------
+    def save_procedure(self):
+        """Save this analysis's steps as a procedure of the user's own, to work other experiments through it."""
+        if not self.analysis.procedure:
+            message_box(self, "No procedure", "This analysis was not made from a procedure, so nothing would recognize "
+                        "the data a procedure made from it is for.", icon="info")
             return
-        current = self.analysis.graph
-        default = current.label + " copy" if current else self.analysis.label
-        name, ok = QtWidgets.QInputDialog.getText(self, "Graph file", "Name of the new graph file:", text=default)
+        from tesselab.procedures import save_procedure
+        registry = self.engine.registry
+        try:
+            current = registry.procedure(self.analysis.procedure["id"]).name
+        except KeyError:
+            current = self.analysis.procedure["id"]
+        name, ok = QtWidgets.QInputDialog.getText(self, "Save as procedure", "Name of the procedure:",
+                                                  text=f"{current} (edited)")
         if not ok or not name.strip():
             return
-        from tesselab.graph import split
-        if current is None:  # values that come from the data stay this analysis's own: paths, template placeholders
-            own = self._own_from_data()
-            doc = clone(self.analysis.doc)
-            doc["own"] = own
-            made = split(doc)[0]
-        else:
-            own, made = None, clone(current.doc)
-        made["label"] = name.strip()
-        self._switch_graph(Graph(made, project.new_graph_path(name.strip())), own)
-
-    def _own_from_data(self):
-        """{node: [parameters]} that belong to the sample when an analysis's graph goes into a file of its own: data
-        paths, and the values its template fills in from the data."""
-        from tesselab.graph import own_from_template
-        own = {}
-        for name in self.analysis.nodes:
-            try:
-                cls = self.engine.node_class(self.analysis, name)
-            except Exception:
-                continue
-            for p in cls.params:
-                if isinstance(p, (P.Path, P.Paths)) and p.name in self.analysis.nodes[name].get("params", {}):
-                    own.setdefault(name, []).append(p.name)
-        from tesselab.modules import read_template
-        registry = self.engine.registry
-        template_id = self.analysis.doc.get("provenance", {}).get("template")
-        for template in registry.templates().values():  # the analysis's template, or one with the same nodes
-            try:
-                raw = read_template(template.module, template)
-            except Exception:
-                continue
-            same = all(self.analysis.nodes.get(n, {}).get("node") == e.get("node") for n, e in raw["nodes"].items())
-            if template.full_id == template_id or (template_id is None and same):
-                for name, keys in own_from_template(raw).items():
-                    if name in self.analysis.nodes:
-                        own.setdefault(name, []).extend(k for k in keys if k not in own.get(name, []))
-                break
-        return own
-
-    def choose_graph_file(self):
-        """Use an existing graph file of the project: its nodes and connections replace this analysis's; values that
-        differ from the graph's stay this analysis's own."""
-        project = self.window.project
-        if project is None:
-            return
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Use a graph file", project.folder("graphs"),
-                                                        "Graph files (*.json)")
-        if not path:
-            return
         try:
-            graph = self.engine.graphs.get(path)
+            full_id = save_procedure(registry, self.analysis, name.strip())
         except Exception as error:
-            message_box(self, "Not a graph file", str(error), icon="warning")
+            message_box(self, "Not saved", f"{type(error).__name__}: {error}", icon="warning")
             return
-        if graph is self.analysis.graph:
-            return
-        dropped = [n for n in self.analysis.nodes if n not in graph.doc["nodes"]]
-        if dropped and message_box(self, "Use a graph file", f"The graph {graph.label} has no "
-                                   f"{', '.join(dropped)}: they are removed from this analysis.",
-                                   ("Use it", "Cancel"), default=1, icon="warning") != 0:
-            return
-        own = self._own_from_data() if self.analysis.graph is None else None
-        self._switch_graph(graph, own)
-
-    def _switch_graph(self, graph, own):
-        """This analysis uses another Graph from now on (not an undo step: the undo history starts anew)."""
-        old = self.analysis.graph
-        self.analysis.use_graph(graph, own)
-        self.analysis.doc["graph"] = self.analysis.graph_ref() if self.analysis.path else None
-        self.engine.graphs.add(graph)
-        if old is not None and not self.engine.sharing(self.analysis) and \
-                not any(a.graph is old for a in self.engine.open.values()):
-            self.engine.graphs.drop(old)
-        self.shared.undo_steps.clear()
-        self.shared.redo_steps.clear()
-        self.rebuild_all()
-        for i, card in enumerate(self.shared.cards):
-            card._after_change(recompute=i == 0)
-        self.window.statusBar().showMessage(f"{self.analysis.label} uses the graph file "
-                                            f"{os.path.basename(graph.path)} now (saved with the analysis).", 8000)
+        self.window.procedure_saved(full_id)
 
     # --- groups ------------------------------------------------------------------------------------------------------
     def rebuild(self):
@@ -1000,20 +932,13 @@ class AnalysisCard(QtWidgets.QFrame):
         (a plot setting); redraw=False: no plot changed either (a node moved in the graph)."""
         shared, analysis = self.shared, self.analysis
         before = analysis.content()
-        graph_before = clone(analysis.graph.doc) if analysis.graph else None
         nodes_before = list(analysis.nodes)
         change()
-        graph_changed = analysis.push_graph()
-        after = analysis.content()
-        if after == before and not graph_changed:
+        if analysis.content() == before:
             return False
-        graph_after = clone(analysis.graph.doc) if analysis.graph else None
         if coalesce is None or coalesce != shared.coalesce or not shared.undo_steps:
-            # an undo step: (content before, the graph then, the graph this edit left)
-            shared.undo_steps.append((before, graph_before, graph_after))
+            shared.undo_steps.append(before)
             del shared.undo_steps[:-200]
-        else:  # merged into the last step (a dragged cursor): it now leads to this graph
-            shared.undo_steps[-1] = shared.undo_steps[-1][:2] + (graph_after,)
         shared.coalesce = coalesce
         shared.redo_steps.clear()
         if list(analysis.nodes) != nodes_before:
@@ -1021,8 +946,8 @@ class AnalysisCard(QtWidgets.QFrame):
         self._after_change(recompute, redraw)
         for other in self.others():
             other._after_change(recompute=False, redraw=redraw)
-        if graph_changed:
-            self.window.graph_changed(analysis, recompute, redraw)
+        if coalesce is None:  # (a dragged cursor never changes the steps)
+            self.window.steps_changed(analysis)  # the explorer shows an edited procedure
         return True
 
     def end_coalesce(self):
@@ -1047,35 +972,21 @@ class AnalysisCard(QtWidgets.QFrame):
         self._restore(self.shared.redo_steps, self.shared.undo_steps)
 
     def _restore(self, steps, back):
-        """Put back the last of steps (content, the graph it was taken with, the graph it expects now) and add the
-        step that goes back again to back, before anything is told of the change (the undo and redo buttons read
-        both lists then). A step that changed a shared graph puts the graph back only if no other analysis changed
-        it since."""
+        """Put back the last of steps and add the step that goes back again to back, before anything is told of the
+        change (the undo and redo buttons read both lists then)."""
         if not steps:
             return
-        content, content_graph, expected = steps.pop()
+        content = steps.pop()
         analysis = self.analysis
-        now = analysis.content()
-        graph_now = clone(analysis.graph.doc) if analysis.graph else None
+        back.append(analysis.content())
         nodes_before = list(analysis.nodes)
-        if analysis.graph is None:
-            analysis.restore(content)
-            target = None
-        else:
-            target = content_graph
-            if content_graph != expected and graph_now != expected:
-                target = graph_now
-                self.window.statusBar().showMessage("The graph was changed in another analysis since: only this "
-                                                    "analysis's values were put back.", 8000)
-            analysis.restore(content, content_graph, target)
-        back.append((now, graph_now, target))
+        analysis.restore(content)
         self.shared.coalesce = None
         if list(analysis.nodes) != nodes_before:
             self.rebuild_all()  # every card first, then the recomputation (see edit)
         for card in self.shared.cards:
             card._after_change(recompute=card is self)
-        if analysis.graph is not None and target != graph_now:
-            self.window.graph_changed(analysis)
+        self.window.steps_changed(analysis)
 
     def rebuild_all(self):
         """All cards of this analysis make their groups again (nodes added, removed or moved)."""
@@ -1207,13 +1118,8 @@ class AnalysisCard(QtWidgets.QFrame):
         self.edit(change)
 
     def reset_param(self, name, param):
-        """The parameter takes the graph's value again (a shared graph file)."""
+        """The parameter takes the procedure's value again."""
         self.edit(lambda: self.analysis.reset_param(name, param))
-
-    def promote_param(self, name, param):
-        """This analysis's value becomes the graph's (for every analysis using the graph that does not set its
-        own)."""
-        self.edit(lambda: self.analysis.promote_param(name, param))
 
     def connect_form(self, form, name):
         """A parameter form of node instance `name` (in this card or in the graph window) edits through this card."""
@@ -1221,13 +1127,12 @@ class AnalysisCard(QtWidgets.QFrame):
         form.var_changed.connect(self.set_var)
         form.bind_requested.connect(lambda key, var: self.bind(name, key, var))
         form.reset_requested.connect(lambda key: self.reset_param(name, key))
-        form.promote_requested.connect(lambda key: self.promote_param(name, key))
 
     def update_form(self, form, name, only_if_changed=False):
-        """A parameter form shows the current values; with a shared graph file it marks this analysis's own."""
+        """A parameter form shows the current values; made from a procedure, it marks this analysis's own."""
         entry = self.analysis.nodes[name]
         own = None
-        if self.analysis.graph is not None:
+        if self.analysis.base is not None:
             own = {p.name: self.analysis.graph_value(name, p.name) for p in form.params
                    if self.analysis.is_own(name, p.name)}
         shown = (repr(entry.get("params", {})), repr(self.analysis.vars), repr(own), theme.current()["accent"])
@@ -1260,7 +1165,7 @@ class AnalysisCard(QtWidgets.QFrame):
 
     def choose_link(self, name, input_name):
         from tesselab.gui.dialogs import LinkDialog
-        dialog = LinkDialog(self, self.window.project, self.analysis, self.engine)
+        dialog = LinkDialog(self, self.window.open_files(), self.analysis, self.engine)
         if dialog.exec() and dialog.source:
             self.set_input(name, input_name, dialog.source)
         else:
@@ -1364,7 +1269,7 @@ class AnalysisCard(QtWidgets.QFrame):
             self.edit(change)
         elif isinstance(answer, tuple) and len(answer) == 3 and answer[0] == "file":
             _, suggested, data = answer
-            start = os.path.join(self.project_root or os.getcwd(), suggested)
+            start = os.path.join(self.base_folder or os.getcwd(), suggested)
             path, _ = QtWidgets.QFileDialog.getSaveFileName(self, action.label, start)
             if path:
                 with open(path, "wb") as f:

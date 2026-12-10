@@ -3,9 +3,9 @@ How long one step of dragging a cursor takes in the window (offscreen, real work
 waits for, and until the results are back. Speed of λ dragging is a priority for the user (2026-11-22: ~190 ms per
 step before PanelView kept unchanged marks, ~21 ms after, with 5_UC@2 and 7_GU linked).
 
-    python tools/measure_drag.py <a .tesselab-session> [node instance with a cursor, default phi0] [--profile]
+    python tools/measure_drag.py <a .tesselab-view> [node instance with a cursor, default phi0] [--profile]
 
-It only reads the session and its analyses and never saves.
+It only reads the view and its analyses and never saves.
 """
 import cProfile
 import os
@@ -19,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_SCALE_FACTOR", "1.5")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 warnings.filterwarnings("ignore")
-# the window writes settings (theme, recent projects): into a temporary folder, never the user's
+# the window writes settings (theme, recent folders): into a temporary folder, never the user's
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="tesselab-tool-")
 
 if __name__ == "__main__":  # spawned workers import this file again

@@ -5,7 +5,7 @@ made again whenever the window changes:
 
     python tools/readme_images.py [output folder, default docs/images] [scale, default 1.25]
 
-Works on a temporary project made from the UV and TA samples; never touches the user's folders or settings.
+Works on a temporary folder made from the UV and TA samples; never touches the user's folders or settings.
 """
 import os
 import shutil
@@ -25,25 +25,26 @@ for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):  # settings, 
 EXAMPLES = os.path.join(REPO, "examples", "modules")
 
 
-def make_project(root):
+PROCEDURES = ["kufner.uv-photochemistry/quantum-yield", "org.tesselab.transient-absorption/global-analysis"]
+
+
+def make_folder(root):
+    """A folder with the two samples, each saved as an analysis next to its data."""
     from tesselab.modules import Registry
-    from tesselab.project import Project
-    from tesselab.templates import new_analysis
+    from tesselab.procedures import new_analysis
 
     os.makedirs(os.path.join(root, "data"))
     shutil.copytree(os.path.join(EXAMPLES, "uv_photochemistry", "sample", "uridine"),
                     os.path.join(root, "data", "uridine"))
     shutil.copytree(os.path.join(EXAMPLES, "transient_absorption", "sample", "ta_run"),
                     os.path.join(root, "data", "ta_run"))
-    project = Project.create(root, "demo")
-    registry = Registry(project.root, extra=[EXAMPLES], user=False, entry_points=False)
+    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
     paths = []
-    for template, folder in (("kufner.uv-photochemistry/quantum-yield", "uridine"),
-                             ("org.tesselab.transient-absorption/global-analysis", "ta_run")):
-        analysis = new_analysis(registry, project, template, os.path.join(root, "data", folder))
+    for procedure, folder in zip(PROCEDURES, ("uridine", "ta_run")):
+        analysis = new_analysis(registry, procedure, os.path.join(root, "data", folder))
         analysis.save()
         paths.append(analysis.path)
-    return project, paths
+    return paths
 
 
 def annotate(window, card, path):
@@ -56,7 +57,7 @@ def annotate(window, card, path):
 
     group = next(iter(card.groups.values()))
     tile = group.findChildren(PlotTile)[0]
-    badges = [(1, spot(window.rail, window.rail.width() // 2, 205)),  # the rail (below its icons)
+    badges = [(1, spot(window.rail, window.rail.width() // 2, 290)),  # the rail (below its icons)
               (2, spot(window.explorer, window.explorer.width() - 24, 150)),  # the explorer
               (3, spot(window.tabs.tabBar(), 260, 12)),               # the tabs (after the +)
               (4, spot(card, 0, 150)),                                # the card
@@ -91,11 +92,15 @@ if __name__ == "__main__":
 
     out = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "docs", "images"))
     os.makedirs(out, exist_ok=True)
-    work = tempfile.mkdtemp(prefix="tesselab-readme-project-")
-    project, paths = make_project(os.path.join(work, "demo"))
+    work = tempfile.mkdtemp(prefix="tesselab-readme-folder-")
+    root = os.path.join(work, "demo")
+    paths = make_folder(root)
     app = QtWidgets.QApplication([])
     theme.apply(app, "light")
-    window = Window(project.root, [EXAMPLES], inline=True)
+    window = Window(None, [EXAMPLES], inline=True)
+    window.ask_to_save_view = False
+    window.set_chosen(PROCEDURES)
+    window.add_folder(root)
     window.resize(1240, 800)
     window.show()
 

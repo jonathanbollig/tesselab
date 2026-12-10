@@ -11,18 +11,16 @@ from scenarios_common import *  # noqa
 if __name__ == "__main__":
     from PySide6 import QtCore, QtWidgets
     from tesselab.modules import Registry
-    from tesselab.project import Project
-    from tesselab.templates import new_analysis
+    from tesselab.procedures import new_analysis
 
     root = sys.argv[1]
     shutil.rmtree(root, ignore_errors=True)
     shutil.copytree(REPO + "/examples/modules/transient_absorption/sample", os.path.join(root, "sample"))
-    project = Project.create(root)
-    registry = Registry(project.root, extra=[REPO + "/examples/modules"], user=False, entry_points=False)
-    analysis = new_analysis(registry, project, "org.tesselab.transient-absorption/global-analysis",
-                            os.path.join(project.root, "sample", "ta_run"))
+    registry = Registry(extra=[REPO + "/examples/modules"], user=False, entry_points=False)
+    analysis = new_analysis(registry, "org.tesselab.transient-absorption/global-analysis",
+                            os.path.join(root, "sample", "ta_run"))
     analysis.save()
-    app, window = setup(project.root)
+    app, window = setup(root)
     card = window.open_analysis(analysis.path)
     settle(app, 2)
     print("nodes:", list(card.analysis.nodes))

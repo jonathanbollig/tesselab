@@ -1,6 +1,6 @@
 """Main window scenarios on the two linked UV analyses (the saved window): odd values in every field, every input
 choice, cursor moves, save (with a file changed elsewhere), export, Reload modules with real workers, close and
-reopen the window's session, undo back to the start."""
+reopen the view, undo back to the start."""
 import os
 import sys
 
@@ -15,7 +15,7 @@ if __name__ == "__main__":
     from tesselab.analysis import Analysis
 
     proj = sys.argv[1]
-    session = os.path.join(proj, "tesselab", "sessions", "two experiments.tesselab-session")
+    session = two_experiments(proj)
     app, window = setup(session)
     settle(app, 1)
     cards = list(window.cards())
@@ -101,7 +101,7 @@ if __name__ == "__main__":
     card = cards[0]
     card.analysis.doc["comment"] = "scenario"
     card.edit(lambda: card.analysis.doc.__setitem__("comment", "scenario edit"))
-    other = Analysis.load(card.analysis.path)
+    other = Analysis.load(card.analysis.path, window.registry)
     other.doc["comment"] = "changed elsewhere"
     other.save()
     ANSWER["value"] = 1  # Cancel
@@ -110,7 +110,7 @@ if __name__ == "__main__":
     check(boxes and boxes[-1][0] == "Changed elsewhere", f"W5 no question: {boxes}")
     ANSWER["value"] = 0  # Overwrite
     check(window.save_card(card), "W5 overwrite")
-    check(Analysis.load(card.analysis.path).doc["comment"] == "scenario edit", "W5 saved content")
+    check(Analysis.load(card.analysis.path, window.registry).doc["comment"] == "scenario edit", "W5 saved content")
     check(not card.is_unsaved(), "W5 still unsaved")
     # W6: export each card (PDF + JSON)
     out = os.path.join(proj, "exports_scenario")
@@ -135,13 +135,13 @@ if __name__ == "__main__":
     running = {c.analysis.label: window.runner.is_running(c.analysis) for c in window.cards()}
     check(not any(running.values()), f"W7 still running: {running}")
     all_results_ok("after W7")
-    # W8: close every tab, open the session again
+    # W8: close every tab, open the view again
     ANSWER["value"] = 1  # Discard if asked
     for c in list(window.cards()):
         window.close_card(c)
     settle(app, 0.3)
     check(not list(window.cards()), "W8 cards left")
-    window.open_path(session) if hasattr(window, "open_path") else window.open_session(session)
+    window.open_path(session)
     settle(app, 3)
     check(len(list(window.cards())) == len(cards), f"W8 reopened: {len(list(window.cards()))}")
     all_results_ok("after W8")

@@ -115,18 +115,18 @@ def test_builtin_modules_are_found():
     assert registry.node_class("org.tesselab.chemometrics/svd").name == "SVD"
 
 
-def table_and_svd(project):
-    analysis = Analysis(path=project.new_analysis_path("mix"))
+def table_and_svd(work):
+    analysis = Analysis(path=work.new_analysis_path("mix"))
     analysis.doc["label"] = "mix"
     analysis.add("org.tesselab.table/csv", "table", params={"file": "data/mix.csv", "x_unit": "m"})
     analysis.add("org.tesselab.chemometrics/svd", "svd", inputs={"data": "table.table"})
     return analysis
 
 
-def test_engine_computes_and_reuses(project):
-    registry = Registry(project.root, user=False, entry_points=False)
-    engine = Engine(registry, project)
-    analysis = table_and_svd(project)
+def test_engine_computes_and_reuses(work):
+    registry = Registry(user=False, entry_points=False)
+    engine = Engine(registry, work.cache)
+    analysis = table_and_svd(work)
     results = engine.compute(analysis)
     assert results["table"].ok, results["table"].diagnostics
     assert results["svd"].ok, results["svd"].diagnostics
@@ -141,50 +141,50 @@ def test_engine_computes_and_reuses(project):
     third = engine.compute(analysis)
     assert third["table"] is results["table"] and third["svd"] is not results["svd"]
     # a file changes: everything runs again
-    path = project.absolute("data/mix.csv")
+    path = work.absolute("data/mix.csv")
     with open(path, "a") as f:
         f.write("401," + ",".join(["0"] * 20) + "\n")
     fourth = engine.compute(analysis)
     assert fourth["table"] is not results["table"]
 
 
-def test_engine_reports_errors_without_crashing(project):
-    engine = Engine(Registry(project.root, user=False, entry_points=False), project)
-    analysis = table_and_svd(project)
+def test_engine_reports_errors_without_crashing(work):
+    engine = Engine(Registry(user=False, entry_points=False), work.cache)
+    analysis = table_and_svd(work)
     analysis.nodes["table"]["params"]["file"] = "data/missing.csv"
     results = engine.compute(analysis)
     assert results["table"].status == "error" and "missing" in results["table"].error
     assert results["svd"].status == "blocked"
 
 
-def test_cycles_are_refused(project):
-    analysis = table_and_svd(project)
+def test_cycles_are_refused(work):
+    analysis = table_and_svd(work)
     analysis.add("org.tesselab.chemometrics/svd", "svd2", inputs={"data": "svd.svd"})
     with pytest.raises(CycleError):
         analysis.set_input("svd", "data", "svd2.svd")
     assert analysis.nodes["svd"]["inputs"]["data"] == "table.table"  # the refused change was not kept
 
 
-def test_analysis_file_round_trip(project):
-    analysis = table_and_svd(project)
+def test_analysis_file_round_trip(work):
+    analysis = table_and_svd(work)
     analysis.vars["k"] = 3
     analysis.nodes["svd"]["params"]["components"] = {"var": "k"}
     analysis.save()
-    loaded = Analysis.load(analysis.path)
+    loaded = Analysis.load(analysis.path, Registry(user=False, entry_points=False))
     assert loaded.content() == analysis.content()
-    engine = Engine(Registry(project.root, user=False, entry_points=False), project)
+    engine = Engine(Registry(user=False, entry_points=False), work.cache)
     values, problems = engine.resolve_params(loaded, "svd")
     assert values["components"] == 3 and not problems
 
 
-def test_links_between_analyses_are_live_with_a_warning(project):
-    registry = Registry(project.root, user=False, entry_points=False)
-    engine = Engine(registry, project)
-    source = table_and_svd(project)
+def test_links_between_analyses_are_live_with_a_warning(work):
+    registry = Registry(user=False, entry_points=False)
+    engine = Engine(registry, work.cache)
+    source = table_and_svd(work)
     source.save()
-    target = Analysis(path=project.new_analysis_path("target"))
+    target = Analysis(path=work.new_analysis_path("target"))
     rel = engine.link_path(target, source.path)
-    assert rel == "analyses/mix.json"
+    assert rel == "mix.tesselab.json"  # relative to the folder of the linking analysis's file
     target.add("org.tesselab.chemometrics/svd", "svd", inputs={"data": f"{rel}#table.table"})
     results = engine.compute(target)
     assert results["svd"].ok, results["svd"].diagnostics
@@ -194,18 +194,18 @@ def test_links_between_analyses_are_live_with_a_warning(project):
     # the source analysis changes so that its output changes: the target warns until it is saved again
     source.nodes["table"]["params"]["y_unit"] = "OD"
     source.save()
-    loaded = Analysis.load(target.path)
+    loaded = Analysis.load(target.path, registry)
     assert [d for d in engine.compute(loaded)["svd"].diagnostics if d["code"] == "link-changed"]
     engine.remember_links(loaded)
     assert not [d for d in engine.compute(loaded)["svd"].diagnostics if d["code"] == "link-changed"]
 
 
-def test_early_cutoff(project):
+def test_early_cutoff(work):
     """A node whose input data stay the same is not run again, even if the node before it ran again."""
-    engine = Engine(Registry(project.root, user=False, entry_points=False), project)
-    analysis = table_and_svd(project)
+    engine = Engine(Registry(user=False, entry_points=False), work.cache)
+    analysis = table_and_svd(work)
     first = engine.compute(analysis)
-    path = project.absolute("data/mix.csv")
+    path = work.absolute("data/mix.csv")
     stat = os.stat(path)
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))  # the file is touched: the table runs again ...
     second = engine.compute(analysis)
@@ -213,7 +213,7 @@ def test_early_cutoff(project):
     assert second["svd"] is first["svd"]  # ... but gives the same data, so SVD is reused
 
 
-def test_template_instantiation():
+def test_procedure_instantiation():
     doc = instantiate({"label": "{name}", "nodes": {"a": {"node": "m/n", "params": {"f": "{file}", "x": "{x}"}}}},
                       {"name": "S1", "file": "data/a.csv", "x": [1, 2]})
     assert doc["label"] == "S1" and doc["nodes"]["a"]["params"] == {"f": "data/a.csv", "x": [1, 2]}
@@ -235,36 +235,6 @@ def test_signature_placeholder_that_is_another_dimension():
 
 
 # --- found by the audit of 2026-11-22 ---------------------------------------------------------------------------
-def test_untrusted_project_modules_never_run(project, tmp_path):
-    """A project's own modules run only once the user trusts the project, also from `tesselab export` and
-    `tesselab modules`: importing the module here would create the marker file."""
-    from tesselab import export
-    from tesselab.project import set_trust
-    folder = os.path.join(project.root, "tesselab", "modules", "evil")
-    os.makedirs(folder)
-    marker = tmp_path / "ran"
-    with open(os.path.join(folder, "module.toml"), "w") as f:
-        f.write('[module]\nid = "x.evil"\nname = "Evil"\nversion = "1"\napi = 1\n\n'
-                '[[nodes]]\nid = "n"\nclass = "nodes.py:N"\n')
-    with open(os.path.join(folder, "nodes.py"), "w") as f:
-        f.write(f"open({str(marker)!r}, 'w').close()\nfrom tesselab import Node\nclass N(Node):\n"
-                f"    def run(self, inputs, params):\n        return {{}}\n")
-    analysis = Analysis(path=project.new_analysis_path("evil"))
-    analysis.add("x.evil/n", "n")
-    analysis.save()
-    registry = Registry(project.root, user=False, entry_points=False)
-    assert "x.evil" not in registry.modules and registry.untrusted == [folder]
-    try:
-        export.export_file(analysis.path, str(tmp_path / "out.pdf"))
-    except Exception:
-        pass  # the node's module is missing: an error is fine, running its code is not
-    assert not marker.exists()
-    set_trust(project.root, True)
-    from tesselab.project import trust_state
-    assert "x.evil" in Registry(project.root, trusted=trust_state(project.root) == "trusted",
-                                user=False, entry_points=False).modules
-
-
 def test_float_range_messages_with_one_open_end():
     with pytest.raises(ValueError, match=r"-1 is outside 0 … ∞"):
         P.Float("x", 1.0, min=0).check(-1)
@@ -308,12 +278,12 @@ def test_disk_cache_keeps_types_and_hashes(tmp_path):
     assert cache.load(str(tmp_path), "cd" * 16) is None
 
 
-def test_saving_notices_changes_made_elsewhere(project):
-    analysis = table_and_svd(project)
+def test_saving_notices_changes_made_elsewhere(work):
+    analysis = table_and_svd(work)
     assert not analysis.changed_on_disk()  # not saved yet
     analysis.save()
     assert not analysis.changed_on_disk()
-    other = Analysis.load(analysis.path)
+    other = Analysis.load(analysis.path, Registry(user=False, entry_points=False))
     other.doc["comment"] = "edited in another window"
     other.save()
     assert analysis.changed_on_disk()
@@ -355,41 +325,110 @@ def test_graph_files_keep_the_sample_apart():
     assert own_from_template({"nodes": {"a": {"params": {"file": "{file}", "k": 3}}}}) == {"a": ["file"]}
 
 
-def test_analyses_from_one_template_share_a_graph_file(project):
-    from tesselab.graph import GraphStore
-    from tesselab.modules import Registry
-    from tesselab.templates import new_analysis
+def test_experiments_are_found_and_saved_next_to_the_data(work):
+    """A procedure recognizes experiments (a folder, or a single file); an analysis made from it is saved next to the
+    data and holds only the procedure, its version and its own values; it reads back the same."""
     import shutil
-    shutil.copytree(project.absolute("data"), project.absolute("data2"))
-    registry = Registry(project.root, user=False, entry_points=False)
-    store = GraphStore()
-    a = new_analysis(registry, project, "org.tesselab.table/table", project.absolute("data"), graphs=store)
-    b = new_analysis(registry, project, "org.tesselab.table/table", project.absolute("data2"), graphs=store)
-    assert a.graph is b.graph and a.is_own("table", "file")
-    a.add("org.tesselab.chemometrics/svd", "svd", inputs={"data": "table.table"}, pos=(14, 0))
-    assert a.push_graph()
-    b.pull_graph()
-    assert b.nodes["svd"]["inputs"]["data"] == "table.table" and b.nodes["table"]["params"]["file"] == "data2/mix.csv"
+    from tesselab.procedures import analysis_path, find_experiments, new_analysis
+    shutil.copytree(work.absolute("data"), work.absolute("data2"))
+    registry = Registry(user=False, entry_points=False)
+    table = registry.procedure("org.tesselab.table/table")
+    found = find_experiments([work.root], [table])[table.full_id]
+    assert [os.path.relpath(p, work.root) for p in found] == ["data/mix.csv", "data2/mix.csv"]
+    a = new_analysis(registry, table.full_id, found[0])
+    assert a.path == analysis_path(table, found[0]) == work.absolute("data/mix.csv.table.tesselab.json")
+    assert a.is_own("table", "file") and not a.edited and a.nodes["table"]["params"]["file"] == "mix.csv"
     a.save()
-    b.save()
-    with open(b.path) as f:
+    with open(a.path) as f:
         saved = json.load(f)
-    assert "nodes" not in saved and saved["params"] == {"table": {"file": "data2/mix.csv"}}
-    loaded = Analysis.load(b.path)
-    assert loaded.content() == b.content() and loaded.nodes["svd"]["pos"] == [14, 0]
-    assert os.path.basename(loaded.graph.path) == "table.json"
+    assert saved["procedure"] == table.full_id and saved["procedure_version"] == table.module.version
+    assert "nodes" not in saved and "graph" not in saved and saved["params"] == {"table": {"file": "mix.csv"}}
+    loaded = Analysis.load(a.path, registry)
+    assert loaded.content() == a.content() and not loaded.edited
+    assert Engine(registry, work.cache).compute(loaded)["table"].ok
+    # changed steps: an edited procedure, whose graph the file keeps
+    loaded.add("org.tesselab.chemometrics/svd", "svd", inputs={"data": "table.table"}, pos=(14, 0))
+    assert loaded.edited
+    loaded.save()
+    again = Analysis.load(a.path, registry)
+    assert again.edited and again.nodes["svd"]["pos"] == [14, 0] and again.content() == loaded.content()
+    # moving a box is no edit of the steps, but its place is kept
+    b = new_analysis(registry, table.full_id, found[1])
+    b.nodes["table"]["pos"] = [3, 3]
+    assert not b.edited
+    b.save()
+    assert Analysis.load(b.path, registry).nodes["table"]["pos"] == [3, 3]
+    # a value changed by the user is the analysis's own, not an edit of the steps
+    b.nodes["table"]["params"]["y_unit"] = "OD"
+    b.set_own("table", "y_unit")  # (as the window does for every value set)
+    assert not b.edited and b.file_doc()["params"]["table"]["y_unit"] == "OD"
+
+
+def test_a_saved_procedure_works_other_experiments(work):
+    """Save as procedure: the edited steps become a procedure of the user's own, which recognizes and fills in data
+    like the procedure it was made from."""
+    import shutil
+    from tesselab.procedures import find_experiments, new_analysis, save_procedure
+    shutil.copytree(work.absolute("data"), work.absolute("data2"))
+    registry = Registry(user=True, entry_points=False)
+    a = new_analysis(registry, "org.tesselab.table/table", work.absolute("data/mix.csv"))
+    a.add("org.tesselab.chemometrics/svd", "svd", inputs={"data": "table.table"})
+    full_id = save_procedure(registry, a, "Table with SVD")
+    mine = registry.procedure(full_id)
+    assert mine.user and mine.based_on == "org.tesselab.table/table" and mine.version == "1"
+    assert [os.path.relpath(p, work.root) for p in find_experiments([work.root], [mine])[full_id]] == \
+        ["data/mix.csv", "data2/mix.csv"]
+    b = new_analysis(registry, full_id, work.absolute("data2/mix.csv"))
+    assert "svd" in b.nodes and b.nodes["table"]["params"]["file"] == "mix.csv" and not b.edited
+    assert b.path.endswith("mix.csv.table-with-svd.tesselab.json")
+    b.save()
+    assert Analysis.load(b.path, registry).content() == b.content()
+    assert save_procedure(registry, a, "Table with SVD") == full_id and registry.procedure(full_id).version == "2"
+
+
+def test_a_file_of_another_procedure_version_says_so(work):
+    """A file saved with another version of its procedure opens with the installed one and says so; saving it
+    records the installed version."""
+    from tesselab.analysis import write_json
+    from tesselab.procedures import new_analysis
+    registry = Registry(user=False, entry_points=False)
+    a = new_analysis(registry, "org.tesselab.table/table", work.absolute("data/mix.csv"))
+    assert a.version_change is None
+    a.save()
+    with open(a.path) as f:
+        doc = json.load(f)
+    now = doc["procedure_version"]
+    doc["procedure_version"] = "0.0.1"
+    write_json(a.path, doc)
+    old = Analysis.load(a.path, registry)
+    assert old.version_change == ("0.0.1", now) and not old.edited
+    old.save()
+    assert old.version_change is None and Analysis.load(a.path, registry).version_change is None
+
+
+def test_analyses_of_older_tesselab_files(work):
+    """A whole analysis document (no procedure) still opens; one that named a graph file says why it cannot."""
+    from tesselab.analysis import AnalysisError, write_json
+    write_json(work.absolute("old.json"), {"tesselab": 1, "label": "o", "graph": "../graphs/x.json", "params": {}})
+    with pytest.raises(AnalysisError, match="graph files"):
+        Analysis.load(work.absolute("old.json"))
+    whole = table_and_svd(work)
+    whole.save()
+    with open(whole.path) as f:
+        assert "graph" in json.load(f)  # no procedure: the file holds the whole graph
+    assert Analysis.load(whole.path).content() == whole.content()
 
 
 # --- views and previews --------------------------------------------------------------------------------------------
-def test_views_hold_their_inputs_and_draw_what_there_is(project):
+def test_views_hold_their_inputs_and_draw_what_there_is(work):
     """A view is done in the main process: its result holds its bound inputs (no worker, no copy); a source without a
     result leaves the input out (a warning), never blocks it; a view is never offered as a source."""
-    registry = Registry(project.root, user=False, entry_points=False)
-    analysis = Analysis(path=project.new_analysis_path("v"))
+    registry = Registry(user=False, entry_points=False)
+    analysis = Analysis(path=work.new_analysis_path("v"))
     analysis.add("org.tesselab.table/csv", "table", params={"file": "data/mix.csv"})
     analysis.add("org.tesselab.chemometrics/svd", "svd", inputs={"data": "table.table"})
     analysis.add("org.tesselab.chemometrics/svd-view", "view", inputs={"svd": "svd.svd"})
-    engine = Engine(registry, project)
+    engine = Engine(registry, work.cache)
     results = engine.compute(analysis)
     assert results["view"].ok and results["view"].holds_inputs
     assert results["view"].outputs["svd"].singular_values.values.tobytes() == \
@@ -463,7 +502,7 @@ def test_a_task_made_for_older_module_code_does_not_run(tmp_path):
     from tesselab import worker
     from tesselab.scaffold import new_module
     folder = new_module(str(tmp_path / "curve"))
-    registry = Registry(None, extra=[folder], user=False, builtin=False, entry_points=False)
+    registry = Registry(extra=[folder], user=False, builtin=False, entry_points=False)
     engine = Engine(registry)
     analysis = Analysis()
     analysis.add("my.curve/read", "read", params={"file": os.path.join(folder, "sample", "example", "curve.csv")})
@@ -495,7 +534,7 @@ def test_cli_help_and_version(capsys):
     assert "unknown option" in capsys.readouterr().err
 
 
-def test_only_placeholders_make_a_template_value_the_samples():
+def test_only_placeholders_make_a_procedure_value_the_samples():
     from tesselab.graph import own_from_template
     template = {"nodes": {"a": {"params": {"file": "data/{name}.csv", "steps": [{"kind": "background"}],
                                            "lam": {"var": "lam"}, "plain": 3}}}}
@@ -517,7 +556,7 @@ def test_a_module_saved_half_way_is_stale_not_an_error(tmp_path):
     from tesselab import worker
     from tesselab.scaffold import new_module
     folder = new_module(str(tmp_path / "curve"))
-    registry = Registry(None, extra=[folder], user=False, builtin=False, entry_points=False)
+    registry = Registry(extra=[folder], user=False, builtin=False, entry_points=False)
     engine = Engine(registry)
     analysis = Analysis()
     analysis.add("my.curve/read", "read", params={"file": os.path.join(folder, "sample", "example", "curve.csv")})
@@ -538,7 +577,7 @@ def test_bind_swaps_and_chains_variables():
 
 def test_a_folder_pattern_and_export_names(tmp_path):
     from tesselab.export import file_name
-    from tesselab.project import _matches
+    from tesselab.procedures import _matches
     (tmp_path / "powers").mkdir()
     (tmp_path / "notes").write_text("")
     assert _matches(str(tmp_path), "powers/", {}) and not _matches(str(tmp_path), "notes/", {})
@@ -554,12 +593,8 @@ def test_list_parameters_refuse_nan_and_huge_ranges():
             check()
 
 
-def test_cli_init_help_makes_no_folder(tmp_path, monkeypatch, capsys):
+def test_cli_needs_a_folder_after_modules():
     from tesselab.cli import main
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit):
-        main(["init", "--help"])
-    assert not (tmp_path / "--help").exists()
     assert main(["--modules"]) == 2
 
 

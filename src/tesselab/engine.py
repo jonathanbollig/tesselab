@@ -29,9 +29,8 @@ import time
 
 from tesselab import cache, params as P
 from tesselab.analysis import Analysis, AnalysisError, CycleError, Source, sources_of
-from tesselab.graph import GraphStore
 from tesselab.node import Bunch, DrawContext
-from tesselab.project import natural_key
+from tesselab.procedures import natural_key
 from tesselab.signature import bind, bindings
 from tesselab.worker import run_task
 
@@ -89,8 +88,14 @@ class Key:
         return f"Key({self.analysis.label!r}, {self.name!r})"
 
 
+def is_own_file(name) -> bool:
+    """Tesselab's own files next to the data: analysis files, views, and their temporary files while being written."""
+    return ".tesselab.json" in name or ".tesselab-view" in name
+
+
 def file_stamp(path):
-    """What changes when a file or a folder's files change: path, size, modification time."""
+    """What changes when a file or a folder's files change: path, size, modification time. Tesselab's own files in a
+    folder (analysis files and views, which lie next to the data) do not count: saving an analysis changes no data."""
     if not path:
         return None
     if os.path.isdir(path):
@@ -98,6 +103,8 @@ def file_stamp(path):
         for root, dirs, files in os.walk(path):
             dirs.sort()
             for name in sorted(files):
+                if is_own_file(name):
+                    continue
                 full = os.path.join(root, name)
                 try:
                     s = os.stat(full)
@@ -183,11 +190,12 @@ def with_link_warnings(result, warnings):
 
 
 class Engine:
-    def __init__(self, registry, project=None):
-        self.registry, self.project = registry, project
+    def __init__(self, registry, cache_folder=None):
+        """cache_folder: where nodes with cache = "disk" keep their results (default: the user's cache folder)."""
+        self.registry = registry
+        self.cache_folder = cache_folder or cache.default_folder()
         self.memory = ResultMemory()
         self.open: dict[str, Analysis] = {}      # analyses open in the window, by absolute path (links use them)
-        self.graphs = GraphStore()               # their graph files, shared by the analyses that use the same one
         self._loaded: dict[str, tuple] = {}       # analyses read for links: path -> (mtime, Analysis)
         self._bound = collections.OrderedDict()   # bound() by data, signature and choice (the newest 64)
         self._stamps: dict[str, tuple] = {}       # stamp(): path -> (when it was read, its file stamp)
@@ -197,33 +205,18 @@ class Engine:
         """An analysis open in the window: links from other analyses use this (live) object."""
         if analysis.path:
             self.open[os.path.abspath(analysis.path)] = analysis
-        if analysis.graph is not None and analysis.graph.path:
-            self.graphs.add(analysis.graph)
 
     def unregister(self, analysis):
         if analysis.path and self.open.get(os.path.abspath(analysis.path)) is analysis:
             del self.open[os.path.abspath(analysis.path)]
-        graph = analysis.graph
-        if graph is not None and not any(a.graph is graph for a in self.open.values()):
-            self.graphs.drop(graph)  # opened again later: read from its file
-
-    def sharing(self, analysis) -> list:
-        """The other open analyses that use the same graph file."""
-        if analysis.graph is None:
-            return []
-        return [a for a in self.open.values() if a is not analysis and a.graph is analysis.graph]
 
     def base_folder(self, analysis) -> str:
-        """Relative paths in an analysis are relative to the project (or the analysis file's folder)."""
-        if self.project:
-            return self.project.root
+        """Relative paths in an analysis (data files, links to other analyses) are relative to the folder its file
+        lies in, next to the data."""
         return os.path.dirname(analysis.path) if analysis.path else os.getcwd()
 
     def link_folder(self, analysis) -> str:
-        """Links to other analyses are relative to the project's tesselab/ folder ("analyses/buffer.json")."""
-        if self.project:
-            return self.project.folder()
-        return os.path.dirname(os.path.dirname(analysis.path)) if analysis.path else os.getcwd()
+        return self.base_folder(analysis)
 
     def link_path(self, analysis, other_path) -> str:
         """How `analysis` writes a link to the analysis file at other_path."""
@@ -238,7 +231,7 @@ class Engine:
             raise AnalysisError(f"The linked analysis {source.file} does not exist.")
         cached = self._loaded.get(path)
         if cached is None or cached[0] != _stamps(path, cached[1]):
-            analysis = Analysis.load(path)  # its graph file read from disk too: a closed analysis is its files
+            analysis = Analysis.load(path, self.registry)  # a closed analysis is its file
             cached = (_stamps(path, analysis), analysis)
             self._loaded[path] = cached
         return cached[1]
@@ -384,8 +377,8 @@ class Engine:
         if fingerprint in self.memory:
             return self.memory[fingerprint]
         cls = self.node_class(key.analysis, key.name)
-        if cls.cache == "disk" and self.project:
-            raw = cache.load(self.project.root, fingerprint)
+        if cls.cache == "disk":
+            raw = cache.load(self.cache_folder, fingerprint)
             if raw is not None:
                 return self._store(key, fingerprint, raw, cached="disk")
         return None
@@ -476,8 +469,8 @@ class Engine:
         raw["diagnostics"] = task.get("diagnostics", []) + raw.get("diagnostics", [])
         result = self._store(key, task["fingerprint"], raw)
         cls = self.node_class(key.analysis, key.name)
-        if cls.cache == "disk" and self.project and result.ok:
-            cache.store(self.project.root, task["fingerprint"], raw,
+        if cls.cache == "disk" and result.ok:
+            cache.store(self.cache_folder, task["fingerprint"], raw,
                         hashes={name: result.output_hash(name) for name in result.outputs})
         return result
 
@@ -613,9 +606,8 @@ def node_kind(cls) -> str:
 
 
 def _stamps(path, analysis):
-    """When an analysis file and its graph file were last changed (a linked analysis is read again then)."""
-    files = [path] + ([analysis.graph.path] if analysis is not None and analysis.graph is not None else [])
-    return tuple(os.stat(f).st_mtime_ns if os.path.exists(f) else None for f in files)
+    """When an analysis file was last changed (a linked analysis is read again then)."""
+    return os.stat(path).st_mtime_ns if os.path.exists(path) else None
 
 
 def provenance(registry, analysis) -> dict:
@@ -632,7 +624,7 @@ def provenance(registry, analysis) -> dict:
             nodes[name] = f"{entry['node']} (module missing)"
     found = {"tesselab": __version__, "nodes": nodes, "python": platform.python_version(),
              "saved": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-    template = analysis.doc.get("provenance", {}).get("template")
-    if template:
-        found["template"] = template  # the template it was made from (what comes from the data, graph.py)
+    procedure = analysis.doc.get("provenance", {}).get("procedure")
+    if procedure:
+        found["procedure"] = procedure  # the procedure it was made from (what comes from the data, graph.py)
     return found

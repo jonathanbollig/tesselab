@@ -163,19 +163,12 @@ def file_name(label) -> str:
 
 def export_file(analysis_path, pdf_path=None, extra_modules=()):
     """tesselab export: compute an analysis file here and export it."""
-    import sys
     from tesselab.modules import Registry
-    from tesselab.project import Project, find_root, trust_state
-    root = find_root(analysis_path)
-    project = Project(root) if root else None
-    registry = Registry(root, extra=extra_modules, trusted=bool(root) and trust_state(root) == "trusted")
-    if registry.untrusted:
-        print(f"Not using the project's own modules ({', '.join(os.path.basename(f) for f in registry.untrusted)}): "
-              f"the project is not trusted. Open it in the window once to decide.", file=sys.stderr)
-    engine = Engine(registry, project)
-    analysis = Analysis.load(analysis_path)
+    registry = Registry(extra=extra_modules)
+    engine = Engine(registry)
+    analysis = Analysis.load(analysis_path, registry)
     if pdf_path is None:
-        base = project.root if project else os.path.dirname(os.path.abspath(analysis_path))
+        base = os.path.dirname(os.path.abspath(analysis_path))
         pdf_path = os.path.join(base, "exports", f"{file_name(analysis.label)}.pdf")
     export_analysis(engine, analysis, pdf_path)
     return pdf_path

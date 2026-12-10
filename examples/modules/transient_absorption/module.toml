@@ -32,10 +32,10 @@ class = "nodes.py:GlobalFit"
 id = "global-fit-view"
 class = "nodes.py:GlobalFitView"
 
-[[templates]]
+[[procedures]]
 id = "global-analysis"
 name = "TA global analysis"
-file = "templates/global_analysis.json"
+file = "procedures/global_analysis.json"
 help = "A folder with a ΔA matrix (first row: wavelengths in nm, first column: delays)."
 recognize = { any = ["*.csv", "*.dat", "*.txt"] }
 detect = "nodes.py:detect"

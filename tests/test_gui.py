@@ -1,4 +1,4 @@
-"""The window, offscreen: opening, computing, editing, undo, saving, sessions, linking, the graph, themes, export.
+"""The window, offscreen: opening, computing, editing, undo, saving, views, linking, the graph, themes, export.
 The runner runs inline (no worker processes) so that the tests are deterministic; test_worker_processes checks the
 real way once."""
 import json
@@ -22,9 +22,9 @@ def qapp():
     yield app
 
 
-def mix_analysis(project, label="mix", views=True):
+def mix_analysis(work, label="mix", views=True):
     """A table and its SVD; with views (default) their views too: the plots are theirs."""
-    analysis = Analysis(path=project.new_analysis_path(label))
+    analysis = Analysis(path=work.new_analysis_path(label))
     analysis.doc["label"] = label
     analysis.add("org.tesselab.table/csv", "table", params={"file": "data/mix.csv"})
     if views:
@@ -38,7 +38,7 @@ def mix_analysis(project, label="mix", views=True):
 
 
 @pytest.fixture
-def window(qapp, project, monkeypatch):
+def window(qapp, work, monkeypatch):
     from tesselab.gui import widgets
     from tesselab.gui.window import Window
     monkeypatch.setattr(widgets, "message_box", lambda *args, **kwargs: 1)  # "Discard" / "Cancel" in dialogs
@@ -46,7 +46,7 @@ def window(qapp, project, monkeypatch):
     import tesselab.gui.card as card_module
     monkeypatch.setattr(window_module, "message_box", lambda *args, **kwargs: 1)
     monkeypatch.setattr(card_module, "message_box", lambda *args, **kwargs: 0)
-    w = Window(project.root, inline=True)
+    w = Window(work.root, inline=True)
     w.resize(1300, 900)
     w.show()
     qapp.processEvents()
@@ -63,8 +63,8 @@ def settle(qapp, seconds=0.2):
         time.sleep(0.01)
 
 
-def test_open_compute_edit_undo_save(window, project, qapp):
-    path = mix_analysis(project)
+def test_open_compute_edit_undo_save(window, work, qapp):
+    path = mix_analysis(work)
     card = window.open_analysis(path)
     settle(qapp)
     results = window.runner.results(card.analysis)
@@ -89,13 +89,13 @@ def test_open_compute_edit_undo_save(window, project, qapp):
     assert not card.is_unsaved()
     with open(path) as f:
         saved = json.load(f)
-    assert saved["nodes"]["svd"]["params"]["components"] == 2
+    assert Analysis.load(path, window.registry).nodes["svd"]["params"]["components"] == 2
     assert "residual" in saved["results"]["svd"]
     assert saved["provenance"]["nodes"]["svd"].startswith("org.tesselab.chemometrics/svd")
 
 
-def test_errors_are_shown_not_raised(window, project, qapp):
-    path = mix_analysis(project)
+def test_errors_are_shown_not_raised(window, work, qapp):
+    path = mix_analysis(work)
     card = window.open_analysis(path)
     settle(qapp)
     card.set_param("table", "file", "data/nothing.csv")
@@ -106,8 +106,8 @@ def test_errors_are_shown_not_raised(window, project, qapp):
     assert card.groups["table"].messages.isVisibleTo(card.groups["table"])  # (in Details, folded)
 
 
-def test_add_and_remove_nodes(window, project, qapp):
-    path = mix_analysis(project)
+def test_add_and_remove_nodes(window, work, qapp):
+    path = mix_analysis(work)
     card = window.open_analysis(path)
     settle(qapp)
     from PySide6 import QtWidgets
@@ -130,9 +130,9 @@ def test_add_and_remove_nodes(window, project, qapp):
     assert "mcr" in card.analysis.nodes and "mcr" in card.groups
 
 
-def test_run_on_button(window, project, qapp):
+def test_run_on_button(window, work, qapp):
     pytest.importorskip("pymcr")
-    path = mix_analysis(project)
+    path = mix_analysis(work)
     card = window.open_analysis(path)
     settle(qapp)
     card.add_node("org.tesselab.chemometrics/mcr")
@@ -147,8 +147,8 @@ def test_run_on_button(window, project, qapp):
     assert result.outputs["mcr"].sizes["species"] == 3
 
 
-def test_variables_and_cursor(window, project, qapp):
-    path = mix_analysis(project)
+def test_variables_and_cursor(window, work, qapp):
+    path = mix_analysis(work)
     card = window.open_analysis(path)
     settle(qapp)
     card.bind("svd", "components", "k")
@@ -160,9 +160,9 @@ def test_variables_and_cursor(window, project, qapp):
     assert card.analysis.nodes["svd"]["params"]["components"] == 4
 
 
-def test_linked_cards_share_cursors_and_folds(window, project, qapp):
-    a = window.open_analysis(mix_analysis(project, "a"))
-    b = window.open_analysis(mix_analysis(project, "b"))
+def test_linked_cards_share_cursors_and_folds(window, work, qapp):
+    a = window.open_analysis(mix_analysis(work, "a"))
+    b = window.open_analysis(mix_analysis(work, "b"))
     settle(qapp)
     a.link_button.setChecked(True)
     b.link_button.setChecked(True)
@@ -174,25 +174,55 @@ def test_linked_cards_share_cursors_and_folds(window, project, qapp):
     assert box_b.linkedView(0) is box_a or box_a.linkedView(0) is box_b
 
 
-def test_session_round_trip(window, project, qapp):
-    a = window.open_analysis(mix_analysis(project, "a"))
+def test_view_round_trip(window, work, qapp):
+    """A view keeps the listed folders, the chosen procedures, the tabs, their analyses and which are linked; it holds
+    no values. An analysis not saved yet comes back from its procedure and experiment."""
+    window.set_chosen(["org.tesselab.table/table"])
+    a = window.open_analysis(mix_analysis(work, "a"))
     tab = window.new_tab("second")
-    b = window.open_analysis(mix_analysis(project, "b"), tab)
+    b = window.open_analysis(mix_analysis(work, "b"), tab)
     b.link_button.setChecked(True)
-    path = os.path.join(project.folder("sessions"), "w.tesselab-session")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    window.write_session(path)
-    window.open_session(path)
+    new = window.open_experiment("org.tesselab.table/table", work.absolute("data/mix.csv"), tab)
+    assert new.is_unsaved() and not os.path.exists(new.analysis.path)
+    path = os.path.join(work.root, "w.tesselab-view")
+    assert window.view_unsaved()
+    window.write_view(path)
+    assert not window.view_unsaved()
+    with open(path) as f:
+        view = json.load(f)
+    assert view["folders"] == ["."] and view["procedures"] == ["org.tesselab.table/table"]
+    assert view["tabs"][1]["analyses"][1] == {"file": "data/mix.csv.table.tesselab.json",
+                                             "procedure": "org.tesselab.table/table", "experiment": "data/mix.csv"}
+    for card in window.cards():
+        card.saved_content = card.analysis.state()
+    window.set_chosen([])
+    window.open_view(path)
     settle(qapp)
-    assert window.tabs.count() == 2
-    assert [c.analysis.label for c in window.tabs.widget(1).cards] == ["b"]
+    assert window.tabs.count() == 2 and window.chosen == ["org.tesselab.table/table"]
+    assert [c.analysis.label for c in window.tabs.widget(1).cards] == ["b", "mix"]
     assert window.tabs.widget(1).cards[0].link_button.isChecked()
-    assert window.tabs.widget(1).name == "second"
+    assert window.tabs.widget(1).name == "second" and window.folders == [work.root]
+    assert [os.path.basename(v) for v in window.explorer.views] == ["w.tesselab-view"]
 
 
-def test_graph_view_and_theme_and_export(window, project, qapp, tmp_path):
+def test_closing_asks_to_save_the_view(window, work, qapp, monkeypatch):
+    import tesselab.gui.window as window_module
+    monkeypatch.setattr(window_module.Window, "ask_to_save_view", True)
+    asked = []
+    monkeypatch.setattr(window_module, "message_box", lambda *args, **kwargs: asked.append(args[1]) or 2)  # Cancel
+    window.open_analysis(mix_analysis(work, "a"))
+    assert not window.close() and asked == ["Save the view?"]  # cancelled: the window stays
+    window.write_view(os.path.join(work.root, "v.tesselab-view"))
+    asked.clear()
+    for card in window.cards():
+        card.saved_content = card.analysis.state()
+    window.open_view(os.path.join(work.root, "v.tesselab-view"))  # the same view, unchanged: no question
+    assert asked == []
+
+
+def test_graph_view_and_theme_and_export(window, work, qapp, tmp_path):
     from tesselab.gui.graph_view import GraphDialog, layout_graph
-    card = window.open_analysis(mix_analysis(project))
+    card = window.open_analysis(mix_analysis(work))
     settle(qapp)
     kinds = {"plot": "view", "svd_view": "view"}  # views in the last column
     assert layout_graph(card.analysis, kinds=kinds) == {"table": (0, 0), "svd": (12, 0), "plot": (24, 0),
@@ -213,14 +243,14 @@ def test_graph_view_and_theme_and_export(window, project, qapp, tmp_path):
     assert os.path.getsize(pdf) > 10000
 
 
-def test_graph_editing(window, project, qapp, monkeypatch):
+def test_graph_editing(window, work, qapp, monkeypatch):
     """Connect by dragging from an output to an input, remove a connection, remove a node: all through the card
     (undo follows), the graph redraws itself."""
     from PySide6 import QtCore
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from tesselab.gui.graph_view import GraphDialog
-    card = window.open_analysis(mix_analysis(project, views=False))
+    card = window.open_analysis(mix_analysis(work, views=False))
     settle(qapp)
     GraphDialog.show_for(card)
     dialog = GraphDialog._open[id(card)]
@@ -300,7 +330,7 @@ def test_graph_editing(window, project, qapp, monkeypatch):
     import sys
     caught = []
     monkeypatch.setattr(sys, "excepthook", lambda *exc: caught.append(exc))
-    other = window.open_analysis(mix_analysis(project, "other"))
+    other = window.open_analysis(mix_analysis(work, "other"))
     settle(qapp)
     window.close_card(card)
     assert not dialog.isVisible() and id(card) not in GraphDialog._open
@@ -310,13 +340,13 @@ def test_graph_editing(window, project, qapp, monkeypatch):
     assert caught == []
 
 
-def test_cancelled_tasks_and_job_answers(window, project, qapp):
+def test_cancelled_tasks_and_job_answers(window, work, qapp):
     """A task cancelled by Reload modules never becomes a result; a job action's answer is checked by the
     parameters (np.int64 stored as int, an unknown parameter refused) and applied as one undoable change."""
     from concurrent.futures import Future
     from tesselab.engine import Key
     from tesselab.node import Action
-    card = window.open_analysis(mix_analysis(project))
+    card = window.open_analysis(mix_analysis(work))
     settle(qapp)
     future = Future()
     future.cancel()
@@ -341,16 +371,16 @@ def test_cancelled_tasks_and_job_answers(window, project, qapp):
     card._finish_job("removed_meanwhile", action, gone)  # no KeyError
 
 
-def test_closing_a_linked_analysis_recomputes_the_ones_linking_to_it(window, project, qapp):
+def test_closing_a_linked_analysis_recomputes_the_ones_linking_to_it(window, work, qapp):
     """B takes its data from A by a link. A edited but closed without saving: B reads A's file again, so B must
     compute again (it kept showing results of A's discarded edit, and its warning)."""
     import shutil
     from tesselab.analysis import Source
-    shutil.copy(project.absolute("data/mix.csv"), project.absolute("data/other.csv"))
-    with open(project.absolute("data/other.csv"), "a") as f:
+    shutil.copy(work.absolute("data/mix.csv"), work.absolute("data/other.csv"))
+    with open(work.absolute("data/other.csv"), "a") as f:
         f.write("401," + ",".join(["0.5"] * 20) + "\n")
-    a = window.open_analysis(mix_analysis(project, "a"))
-    b = window.open_analysis(mix_analysis(project, "b"))
+    a = window.open_analysis(mix_analysis(work, "a"))
+    b = window.open_analysis(mix_analysis(work, "b"))
     settle(qapp)
     b.set_input("svd", "data", Source("table", "table", window.engine.link_path(b.analysis, a.analysis.path)))
     window.save_card(b)
@@ -365,19 +395,27 @@ def test_closing_a_linked_analysis_recomputes_the_ones_linking_to_it(window, pro
     assert not changed()
 
 
-def test_new_analysis_from_template(window, project, qapp):
-    window.new_from_data(os.path.join(project.root, "data"), ["org.tesselab.table/table"])
+def test_experiments_in_the_explorer(window, work, qapp):
+    """The explorer lists, per chosen procedure, the experiments it recognizes, '(new)' until an analysis is saved
+    next to the data; opening one makes it from the procedure, unsaved until saved."""
+    from tesselab.gui.explorer import ROLE_KIND
+    window.set_chosen(["org.tesselab.table/table"])
+    texts = [i.text(0) for i in window.explorer._all_items() if i.data(0, ROLE_KIND) == "experiment"]
+    assert texts == ["mix.csv  (new)"]
+    card = window.open_experiment("org.tesselab.table/table", work.absolute("data/mix.csv"))
     settle(qapp)
-    card = window.active_card
-    assert card.analysis.label == "data"
-    assert card.is_unsaved()  # new: unsaved until saved
+    assert card.analysis.label == "mix" and card.is_unsaved()  # new: unsaved until saved
     assert window.runner.results(card.analysis)["table"].ok
+    assert window.save_card(card) and os.path.isfile(work.absolute("data/mix.csv.table.tesselab.json"))
+    texts = [i.text(0) for i in window.explorer._all_items() if i.data(0, ROLE_KIND) == "experiment"]
+    assert texts == ["mix.csv"]
+    assert window.open_experiment("org.tesselab.table/table", work.absolute("data/mix.csv")) is card  # open already
 
 
-def test_worker_processes(window, project, qapp):
+def test_worker_processes(window, work, qapp):
     """The real way: nodes in worker processes, results back through the Qt signal."""
     window.runner.inline = False
-    card = window.open_analysis(mix_analysis(project))
+    card = window.open_analysis(mix_analysis(work))
     end = time.time() + 60
     while time.time() < end:
         qapp.processEvents()
@@ -390,9 +428,9 @@ def test_worker_processes(window, project, qapp):
     worker.shutdown()
 
 
-def test_same_analysis_in_two_tabs(window, project, qapp):
+def test_same_analysis_in_two_tabs(window, work, qapp):
     """A second card of an analysis in another tab: the same analysis, one undo history, folds of its own."""
-    path = mix_analysis(project)
+    path = mix_analysis(work)
     first = window.open_analysis(path)
     assert window.open_analysis(path) is first  # in the same tab: shown, not opened twice
     tab = window.new_tab()
@@ -416,17 +454,17 @@ def test_same_analysis_in_two_tabs(window, project, qapp):
     assert window.save_card(first) and not first.is_unsaved()
 
 
-def test_tab_strip_widths(qapp, project, monkeypatch):
+def test_tab_strip_widths(qapp, work, monkeypatch):
     """The + right after the last tab, and the tab shown when a saved window is opened before the window is shown
     (as at start: the tab bar kept a stale width, a gap before + or no tab at all)."""
     import tesselab.gui.window as window_module
     monkeypatch.setattr(window_module, "message_box", lambda *args, **kwargs: 1)
-    path = mix_analysis(project)
-    session = os.path.join(project.folder("sessions"), "w.tesselab-session")
+    path = mix_analysis(work)
+    view = os.path.join(work.root, "w.tesselab-view")
     from tesselab.analysis import write_json
-    write_json(session, {"tesselab_session": 1, "tabs": [{"name": None, "analyses": [os.path.relpath(path, os.path.dirname(session))],
-                                                         "linked": []}], "current": 0})
-    for start in (project.root, session):
+    write_json(view, {"tesselab_view": 1, "tabs": [{"name": None, "analyses": [
+        {"file": os.path.relpath(path, os.path.dirname(view))}]}], "current": 0})
+    for start in (work.root, view):
         w = window_module.Window(start, inline=True)
         w.resize(1000, 500)
         w.show()
@@ -468,23 +506,23 @@ def test_tab_drag_and_menus(window, qapp):
     assert not window.explorer.isVisibleTo(window) and not window.explorer_action.isChecked()
 
 
-def test_active_card_follows_clicks_and_tabs(window, project, qapp):
+def test_active_card_follows_clicks_and_tabs(window, work, qapp):
     """Ctrl+S saves the active card: the one last clicked (also on a child), in the current tab; it is outlined."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    first = window.open_analysis(mix_analysis(project, "a"))
-    second = window.open_analysis(mix_analysis(project, "b"))
+    first = window.open_analysis(mix_analysis(work, "a"))
+    second = window.open_analysis(mix_analysis(work, "b"))
     settle(qapp)
     assert window.active_card is second and second.property("active") and not first.property("active")
     QTest.mouseClick(first.label, Qt.MouseButton.LeftButton)  # the label takes the click, not the card
     assert window.active_card is first and first.property("active") and not second.property("active")
-    third = window.open_analysis(mix_analysis(project, "c"), window.new_tab())
+    third = window.open_analysis(mix_analysis(work, "c"), window.new_tab())
     assert window.active_card is third
     window.tabs.setCurrentIndex(0)
     assert window.active_card is first  # the tab's own active card, not the other tab's
 
 
-def test_undo_redo_buttons_and_keys(window, project, qapp):
+def test_undo_redo_buttons_and_keys(window, work, qapp):
     """Each card's header has undo and redo buttons for its own analysis (not the rail, which acted on the active
     card), usable only when the analysis has a step to take back or do again, also right after an undo (the redo
     step is there before anything is told). Redo is Ctrl+Shift+Z and Ctrl+Y, in the main window and in the graph
@@ -492,8 +530,8 @@ def test_undo_redo_buttons_and_keys(window, project, qapp):
     from PySide6 import QtGui, QtWidgets
     from tesselab.gui.graph_view import GraphDialog
     assert not {"undo", "redo"} & {b.property("icon_name") for b in window.rail.findChildren(QtWidgets.QToolButton)}
-    first = window.open_analysis(mix_analysis(project, "a"))
-    second = window.open_analysis(mix_analysis(project, "b"))
+    first = window.open_analysis(mix_analysis(work, "a"))
+    second = window.open_analysis(mix_analysis(work, "b"))
     settle(qapp)
     assert not second.undo_button.isEnabled() and not second.redo_button.isEnabled()
     second.set_param("svd", "components", 2)
@@ -519,7 +557,7 @@ def test_undo_redo_buttons_and_keys(window, project, qapp):
 
 
 
-def test_a_theme_switch_recolors_every_icon(window, project, qapp):
+def test_a_theme_switch_recolors_every_icon(window, work, qapp):
     """Icons are pixmaps in the colors of the theme they were drawn in: after a switch, the buttons of the card
     header, the rail and the graph window are drawn anew (the card headers kept the light theme's dark grey on the
     dark theme's page, 2026-11-23), and the group chevrons too."""
@@ -530,7 +568,7 @@ def test_a_theme_switch_recolors_every_icon(window, project, qapp):
 
     def image(icon):
         return icon.pixmap(size).toImage()
-    card = window.open_analysis(mix_analysis(project, "a"))
+    card = window.open_analysis(mix_analysis(work, "a"))
     GraphDialog.show_for(card)
     settle(qapp)
     dialog = GraphDialog._open[id(card)]
@@ -557,13 +595,13 @@ def test_a_theme_switch_recolors_every_icon(window, project, qapp):
         dialog.close()
         window.set_theme("light")
 
-def test_undo_keys_in_a_field(window, project, qapp):
+def test_undo_keys_in_a_field(window, work, qapp):
     """Ctrl+Z right after typing a value and Enter undoes it in the analysis, the focus still in the field (the
     field's own history is empty then; Qt's line edit used to take the key and do nothing). Typing not finished
     yet is undone in the field first."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    card = window.open_analysis(mix_analysis(project))
+    card = window.open_analysis(mix_analysis(work))
     settle(qapp)
     window.activateWindow()
     group = card.groups["svd"]
@@ -766,49 +804,57 @@ def test_a_cursor_is_painted_over_the_picture_without_drawing_the_plot_again(qap
     view.close()
 
 
-def two_from_template(window, project):
-    """Two analyses made from the table template in the window: they share one graph file."""
-    import shutil
-    shutil.copytree(project.absolute("data"), project.absolute("data2"))
-    window.new_from_data(project.absolute("data"), ["org.tesselab.table/table"])
-    a = window.active_card
-    window.new_from_data(project.absolute("data2"), ["org.tesselab.table/table"])
-    return a, window.active_card
+def test_another_procedure_version_asks_before_opening(window, work, qapp, monkeypatch):
+    import tesselab.gui.window as window_module
+    from tesselab.analysis import write_json
+    card = window.open_experiment("org.tesselab.table/table", work.absolute("data/mix.csv"))
+    assert window.save_card(card)
+    path = card.analysis.path
+    window.close_card(card)
+    with open(path) as f:
+        doc = json.load(f)
+    doc["procedure_version"] = "0.0.1"
+    write_json(path, doc)
+    asked = []
+    monkeypatch.setattr(window_module, "message_box", lambda *args, **kwargs: asked.append(args[2]) or 1)  # Cancel
+    assert window.open_analysis(path) is None and "0.0.1" in asked[0]
+    monkeypatch.setattr(window_module, "message_box", lambda *args, **kwargs: 0)  # Open with the installed one
+    assert window.open_analysis(path) is not None
 
 
-def test_shared_graph_in_the_window(window, project, qapp):
-    """A node added in one analysis appears in the other; values set in one are its own until made the graph's;
-    undo in one never takes back the other's graph edits; saving writes the sample and the graph file."""
-    a, b = two_from_template(window, project)
+def test_edited_steps_become_a_procedure(window, work, qapp, monkeypatch):
+    """A node added in the graph makes the analysis an edited procedure (the explorer shows it), undo takes that back;
+    Save as procedure makes a procedure of the user's own, chosen at once, that lists the same experiments."""
+    from PySide6 import QtWidgets
+    from tesselab.gui.explorer import ROLE_KIND
+    window.set_chosen(["org.tesselab.table/table"])
+    card = window.open_experiment("org.tesselab.table/table", work.absolute("data/mix.csv"))
     settle(qapp)
-    assert a.analysis.graph is b.analysis.graph and a.analysis.is_own("table", "file")
-    name = a.add_node("org.tesselab.chemometrics/svd", pos=(14, 0), scroll=False)
+    assert not window.explorer.edited
+    name = card.add_node("org.tesselab.chemometrics/svd", pos=(14, 0), scroll=False)
     settle(qapp)
-    assert name in b.analysis.nodes and name in b.groups
-    assert b.analysis.nodes["table"]["params"]["file"] == "data2/mix.csv"
-    assert window.runner.results(b.analysis)[name].ok
-    a.set_param(name, "components", 2)
-    assert a.analysis.is_own(name, "components") and b.analysis.nodes[name]["params"].get("components") != 2
-    a.promote_param(name, "components")
-    settle(qapp)
-    assert b.analysis.nodes[name]["params"]["components"] == 2 and not a.analysis.is_own(name, "components")
-    b.set_param(name, "components", 4)
-    b.undo()  # b's own step: a's node stays
-    assert name in a.analysis.nodes and b.analysis.nodes[name]["params"]["components"] == 2
-    a.undo()  # the promotion: the graph's value goes back, b follows
-    assert b.analysis.nodes[name]["params"].get("components") != 2
-    assert window.save_card(a)
-    with open(a.analysis.path) as f:
+    assert card.analysis.edited and [e[1] for e in window.explorer.edited] == ["mix"]
+    assert [i.text(0) for i in window.explorer._all_items() if i.data(0, ROLE_KIND) == "edited"] == \
+        ["✎ mix: edited steps"]
+    card.set_param(name, "components", 2)  # a value: no change of the steps
+    card.undo()
+    card.undo()
+    assert not card.analysis.edited and not window.explorer.edited
+    card.redo()
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *args, **kwargs: ("Table and SVD", True))
+    card.save_procedure()
+    assert "user/table-and-svd" in window.chosen
+    sections = [i.text(0) for i in window.explorer._all_items() if i.data(0, ROLE_KIND) == "heading"
+                and i.parent() is None]
+    assert "Table and SVD" in sections
+    assert window.save_card(card)
+    with open(card.analysis.path) as f:
         saved = json.load(f)
-    assert "nodes" not in saved and saved["graph"].endswith(".json") and saved["params"]["table"]["file"] == "data/mix.csv"
-    with open(a.analysis.graph.path) as f:
-        graph = json.load(f)
-    assert graph["nodes"][name]["pos"] == [14, 0] and "file" not in graph["nodes"]["table"]["params"]
-    assert window.save_card(b) and not b.is_unsaved() and not a.is_unsaved()
-    assert Analysis.load(b.analysis.path).content() == b.analysis.content()
+    assert saved["graph"]["nodes"][name]["pos"] == [14, 0] and "file" not in saved["graph"]["nodes"]["table"]["params"]
+    assert Analysis.load(card.analysis.path, window.registry).content() == card.analysis.content()
 
 
-def test_graph_editor_moving_adding_variables(window, project, qapp):
+def test_graph_editor_moving_adding_variables(window, work, qapp):
     """Boxes move by the mouse and snap to the grid (one undo step, every position stored); nodes are added by name
     (also for a dropped connection), removed and duplicated from the selection; variables are edited in the graph;
     the inspector edits the selected node's inputs."""
@@ -817,7 +863,7 @@ def test_graph_editor_moving_adding_variables(window, project, qapp):
     from PySide6.QtTest import QTest
     from tesselab.graph import GRID
     from tesselab.gui.graph_view import GraphDialog, HEADER_H
-    card = window.open_analysis(mix_analysis(project, views=False))
+    card = window.open_analysis(mix_analysis(work, views=False))
     settle(qapp)
     dialog = GraphDialog.show_for(card)
     settle(qapp)
@@ -947,10 +993,10 @@ def test_port_dimensions_and_box_widths(qapp):
     assert narrow == NODE_W and NODE_W < wide <= MAX_W
 
 
-def test_graph_window_panel_and_readable_zoom(window, project, qapp):
+def test_graph_window_panel_and_readable_zoom(window, work, qapp):
     """Ctrl+B folds the side panel (and it stays folded the next time); the window opens at a readable zoom."""
     from tesselab.gui.graph_view import READABLE, GraphDialog
-    card = window.open_analysis(mix_analysis(project))
+    card = window.open_analysis(mix_analysis(work))
     settle(qapp)
     dialog = GraphDialog.show_for(card)
     settle(qapp)
@@ -984,7 +1030,7 @@ def rewrite(path, text):
         f.write(text)
 
 
-def test_follow_module_changes(window, project, qapp):
+def test_follow_module_changes(window, work, qapp):
     """The window follows a module's code on disk: an edit runs that module's nodes again (a node of another module
     is found in memory), a syntax error shows on its nodes without stopping the window, and the fixed code runs."""
     import shutil
@@ -992,8 +1038,8 @@ def test_follow_module_changes(window, project, qapp):
     from tesselab.scaffold import new_module
     folder = new_module(os.path.join(user_module_folder(), "curve"))
     window.reload_modules()  # as Modules → New module… does
-    shutil.copy(os.path.join(folder, "sample", "example", "curve.csv"), os.path.join(project.root, "data"))
-    analysis = Analysis(path=project.new_analysis_path("curve"))
+    shutil.copy(os.path.join(folder, "sample", "example", "curve.csv"), os.path.join(work.root, "data"))
+    analysis = Analysis(path=work.new_analysis_path("curve"))
     analysis.add("my.curve/read", "read", params={"file": "data/curve.csv"})
     analysis.add("my.curve/smooth", "smooth", inputs={"curve": "read.curve"})
     analysis.add("org.tesselab.table/csv", "table", params={"file": "data/curve.csv"})
@@ -1022,7 +1068,7 @@ def test_follow_module_changes(window, project, qapp):
     assert wait_for(qapp, doubled)
 
 
-def test_follow_module_changes_in_worker_processes(window, project, qapp):
+def test_follow_module_changes_in_worker_processes(window, work, qapp):
     """The real way: the workers keep running when a module changes and import its new code (worker.node_class)."""
     from tesselab import worker
     from tesselab.modules import user_module_folder
@@ -1030,7 +1076,7 @@ def test_follow_module_changes_in_worker_processes(window, project, qapp):
     window.runner.inline = False
     folder = new_module(os.path.join(user_module_folder(), "curve"))
     window.reload_modules()
-    analysis = Analysis(path=project.new_analysis_path("curve"))
+    analysis = Analysis(path=work.new_analysis_path("curve"))
     analysis.add("my.curve/read", "read", params={"file": os.path.join(folder, "sample", "example", "curve.csv")})
     analysis.add("my.curve/smooth", "smooth", inputs={"curve": "read.curve"})
     analysis.save()
@@ -1049,16 +1095,16 @@ def test_follow_module_changes_in_worker_processes(window, project, qapp):
     worker.shutdown()
 
 
-def test_follow_data_changes(window, project, qapp):
+def test_follow_data_changes(window, work, qapp):
     """A file an open analysis reads changes: the analysis is computed again, also after a save that replaced the
     file (written anew and renamed over the old one); nothing happens while following is off."""
-    card = window.open_analysis(mix_analysis(project, views=False))
+    card = window.open_analysis(mix_analysis(work, views=False))
     window.follow.update()
     results = lambda: window.runner.results(card.analysis)  # noqa: E731
     rows = lambda: results()["table"].outputs["table"].sizes["x"] if results()["table"].ok else None  # noqa: E731
     assert rows() == 101
     svd = results()["svd"]
-    path = os.path.join(project.root, "data", "mix.csv")
+    path = os.path.join(work.root, "data", "mix.csv")
     original = open(path, encoding="utf-8").read()
     with open(path, "a", encoding="utf-8") as f:
         f.write("401.0," + ",".join("0.0" for _ in range(20)) + "\n")
@@ -1108,7 +1154,7 @@ class CountFiles(tesselab.Reader):
 '''
 
 
-def test_follow_a_folder(window, project, qapp):
+def test_follow_a_folder(window, work, qapp):
     """A folder parameter (the rig's power folder, say): a file added to it, and a file in it written in place, run
     the reader again."""
     from tesselab.modules import user_module_folder
@@ -1117,10 +1163,10 @@ def test_follow_a_folder(window, project, qapp):
     rewrite(os.path.join(module, "module.toml"), FILES_MODULE)
     rewrite(os.path.join(module, "nodes.py"), FILES_NODES)
     window.reload_modules()
-    powers = os.path.join(project.root, "data", "powers")
+    powers = os.path.join(work.root, "data", "powers")
     os.makedirs(powers)
     rewrite(os.path.join(powers, "power1.csv"), "1,2\n")
-    analysis = Analysis(path=project.new_analysis_path("powers"))
+    analysis = Analysis(path=work.new_analysis_path("powers"))
     analysis.add("test.files/count", "count", params={"folder": "data/powers"})
     analysis.save()
     card = window.open_analysis(analysis.path)

@@ -6,8 +6,9 @@ and shows the error in the field when a typed text is not valid (the value is th
 to an analysis variable shows the variable's name next to its label; changing it changes the variable. set_values()
 updates the fields without signals (after undo, a dragged cursor, ...).
 
-With a shared graph file, a parameter this analysis sets itself (its own value, not the graph's) has an accent dot
-after its label; right-click the label to take the graph's value again or to make this value the graph's.
+In an analysis made from a procedure, a parameter this analysis sets itself (its own value: filled in from its data,
+or changed here; not the procedure's) has an accent dot after its label; right-click the label to take the
+procedure's value again.
 """
 import os
 
@@ -61,9 +62,9 @@ class Field(QtWidgets.QWidget):
     """The input of one parameter."""
     changed = QtCore.Signal(object)
 
-    def __init__(self, param, project_root=None):
+    def __init__(self, param, base_folder=None):
         super().__init__()
-        self.param, self.project_root, self._value = param, project_root, None
+        self.param, self.base_folder, self._value = param, base_folder, None
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -81,7 +82,7 @@ class Field(QtWidgets.QWidget):
             self.editor.setMinimumWidth(self.editor.fontMetrics().horizontalAdvance("0" * chars) + 18)
             self.editor.activated.connect(lambda i: self._emit(self.editor.itemData(i)))
         elif isinstance(param, P.Steps):
-            self.editor = StepsEditor(param, project_root)
+            self.editor = StepsEditor(param, base_folder)
             self.editor.changed.connect(self._emit)
         else:
             self.editor = ValueEdit(chars)
@@ -140,7 +141,7 @@ class Field(QtWidgets.QWidget):
         self.editor.setToolTip(message or self.param.help)
 
     def _browse(self):
-        start = self.project_root or os.getcwd()
+        start = self.base_folder or os.getcwd()
         if isinstance(self.param, P.Path) and self.param.folder:
             path = QtWidgets.QFileDialog.getExistingDirectory(self, self.param.label, start)
             paths = [path] if path else []
@@ -151,8 +152,8 @@ class Field(QtWidgets.QWidget):
             paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, self.param.label, start, self.param.filter)
         if not paths:
             return
-        if self.project_root:
-            paths = [_relative(p, self.project_root) for p in paths]
+        if self.base_folder:
+            paths = [_relative(p, self.base_folder) for p in paths]
         self._emit(paths[0] if isinstance(self.param, P.Path) else paths)
 
 
@@ -182,9 +183,9 @@ class StepsEditor(QtWidgets.QWidget):
     parameters below the list."""
     changed = QtCore.Signal(object)
 
-    def __init__(self, param, project_root=None):
+    def __init__(self, param, base_folder=None):
         super().__init__()
-        self.param, self.project_root, self.value = param, project_root, []
+        self.param, self.base_folder, self.value = param, base_folder, []
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.list = QtWidgets.QListWidget()
@@ -260,7 +261,7 @@ class StepsEditor(QtWidgets.QWidget):
         if not step.params:
             return
         self.step_form = ParamForm(step.params, {p.name: entry.get(p.name) for p in step.params},
-                                   project_root=self.project_root)
+                                   base_folder=self.base_folder)
         self.step_form.changed.connect(lambda name, value, r=row: self._step_changed(r, name, value))
         self.step_area.addWidget(self.step_form)
 
@@ -279,17 +280,16 @@ class ParamForm(QtWidgets.QWidget):
     changed = QtCore.Signal(str, object)        # parameter name, new value
     var_changed = QtCore.Signal(str, object)    # variable name, new value
     bind_requested = QtCore.Signal(str, object)  # parameter name, variable name (None: unbind)
-    reset_requested = QtCore.Signal(str)         # parameter name: take the graph's value again
-    promote_requested = QtCore.Signal(str)       # parameter name: this value becomes the graph's
+    reset_requested = QtCore.Signal(str)         # parameter name: take the procedure's value again
     SPACING, GAP = 8, 28  # between a label and its field (the label's margin), between two columns (a grid column)
 
-    def __init__(self, params, values, variables=None, project_root=None, advanced=False, only=None):
+    def __init__(self, params, values, variables=None, base_folder=None, advanced=False, only=None):
         super().__init__()
         self.params = [p for p in params if (only is None or p.name in only)]
         self.fields, self.labels = {}, {}
         self.variables = dict(variables or {})
         self.bound = {}
-        self.own = None  # with a shared graph: {parameter: (found, graph's value)} of this analysis's own values
+        self.own = None  # made from a procedure: {parameter: (found, its value)} of this analysis's own values
         self.items = []  # in their order: a section heading (QLabel), or (label, field) of a shown parameter
         self.grid = QtWidgets.QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -305,7 +305,7 @@ class ParamForm(QtWidgets.QWidget):
             label.setContentsMargins(0, 0, self.SPACING, 0)
             label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             label.customContextMenuRequested.connect(lambda pos, p=p, label=label: self._label_menu(p, label, pos))
-            field = Field(p, project_root)
+            field = Field(p, base_folder)
             field.changed.connect(lambda value, p=p: self._field_changed(p, value))
             self.fields[p.name], self.labels[p.name] = field, label
             if p.advanced and not advanced:
@@ -393,7 +393,7 @@ class ParamForm(QtWidgets.QWidget):
 
     # --- values -----------------------------------------------------------------------------------------------------
     def set_values(self, values, variables=None, own=None):
-        """own: None without a shared graph file, else {parameter: (found, graph's value)} of the parameters this
+        """own: None without a procedure, else {parameter: (found, the procedure's value)} of the parameters this
         analysis sets itself."""
         if variables is not None:
             self.variables = dict(variables)
@@ -414,14 +414,14 @@ class ParamForm(QtWidgets.QWidget):
                 found, graph_value = own[p.name]
                 shown = (p.to_text(graph_value) or "empty") if found else "the module's default"
                 text = f"{label_text(p)} <span style='color:{accent}'>•</span>"
-                label.setToolTip(f"{p.help}\n\nThis analysis's own value (the graph's: {shown}). Right-click to take "
-                                 f"the graph's value or to make this one the graph's.".strip())
+                label.setToolTip(f"{p.help}\n\nThis analysis's own value (the procedure's: {shown}). Right-click to "
+                                 f"take the procedure's value.".strip())
                 field.set_value(value)
             else:
                 self.bound.pop(p.name, None)
                 text = label_text(p)
-                label.setToolTip(p.help + ("\n\nThe graph's value (shared by the analyses using the graph); a "
-                                           "change here is this analysis's own." if own is not None else ""))
+                label.setToolTip(p.help + ("\n\nThe procedure's value; a change here is this analysis's own."
+                                           if own is not None else ""))
                 field.set_value(value)
             if label.text() != text:
                 label.setText(text)
@@ -438,9 +438,7 @@ class ParamForm(QtWidgets.QWidget):
     def _label_menu(self, p, label, pos):
         menu = QtWidgets.QMenu(self)
         if self.own is not None and p.name in self.own:
-            menu.addAction("Use the graph's value", lambda: self.reset_requested.emit(p.name))
-            menu.addAction("Make this the graph's value (for every analysis using it)",
-                           lambda: self.promote_requested.emit(p.name))
+            menu.addAction("Use the procedure's value", lambda: self.reset_requested.emit(p.name))
             menu.addSeparator()
         if p.name in self.bound:
             menu.addAction(f"Unbind from variable {self.bound[p.name]!r}", lambda: self.bind_requested.emit(p.name, None))

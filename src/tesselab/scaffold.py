@@ -33,10 +33,10 @@ class = "nodes.py:Smooth"
 id = "curve-view"
 class = "nodes.py:CurveView"
 
-[[templates]]
+[[procedures]]
 id = "default"
 name = "{name}"
-file = "templates/default.json"
+file = "procedures/default.json"
 help = "A folder with one CSV file (columns x, y)."
 recognize = {{ any = ["*.csv"] }}
 fill = "nodes.py:fill_template"
@@ -113,11 +113,12 @@ class CurveView(tesselab.View):
     interactions = [Cursor("marker", plots=["curve"], snap="x")]
 
 
-def fill_template(folder, project):
-    """A data folder -> the template's placeholders: its first CSV file."""
+def fill_template(folder, base):
+    """An experiment folder -> the procedure's placeholders: its first CSV file, relative to `base` (the folder the
+    analysis file lies in)."""
     names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".csv"))
     path = os.path.join(folder, names[0])
-    return {{"name": os.path.basename(folder), "file": os.path.relpath(path, project).replace("\\\\", "/")}}
+    return {{"name": os.path.basename(folder), "file": os.path.relpath(path, base).replace("\\\\", "/")}}
 '''
 
 ANALYSIS = '''\
@@ -174,7 +175,7 @@ def new_module(folder, module_id=None) -> str:
     base = os.path.basename(folder)
     module_id = module_id or "my." + re.sub(r"[^A-Za-z0-9]+", "-", base).strip("-").lower()
     name = base.replace("_", " ").replace("-", " ").strip().capitalize() or "My module"
-    os.makedirs(os.path.join(folder, "templates"))
+    os.makedirs(os.path.join(folder, "procedures"))
     os.makedirs(os.path.join(folder, "sample", "example"))
     with open(os.path.join(folder, "module.toml"), "w", encoding="utf-8") as f:
         f.write(MANIFEST.format(id=module_id, name=name))
@@ -182,7 +183,7 @@ def new_module(folder, module_id=None) -> str:
         f.write(NODES.format(name=name))
     with open(os.path.join(folder, "analysis.py"), "w", encoding="utf-8") as f:
         f.write(ANALYSIS)
-    with open(os.path.join(folder, "templates", "default.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(folder, "procedures", "default.json"), "w", encoding="utf-8") as f:
         f.write(TEMPLATE % {"id": module_id})
     with open(os.path.join(folder, "README.md"), "w", encoding="utf-8") as f:
         f.write(README.format(name=name, folder=folder))

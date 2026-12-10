@@ -1,5 +1,6 @@
 """
-The disk cache of nodes marked cache = "disk": their outputs in <project>/tesselab/cache/<fingerprint>/, one .npz
+The disk cache of nodes marked cache = "disk": their outputs in the user's cache folder (default_folder(),
+~/.cache/tesselab/results on Linux), <fingerprint>/,, one .npz
 file of arrays per output plus meta.json (the datasets' structure and attributes, each output's content hash,
 diagnostics, time). It holds derived data only: deleting it never loses work, the outputs are computed again. A
 fingerprint changes whenever anything the result depends on changes (engine.py), so an entry is never outdated, only
@@ -7,8 +8,7 @@ unused.
 
 Why .npz and JSON rather than netCDF or pickle: the arrays come back with their exact types (netCDF 3 turned int64
 into int32 and text into objects, so the content hash changed and every node downstream ran again), and nothing in
-the folder can run code when it is read (the cache lives in the project, which may come from someone else; arrays
-are read with allow_pickle=False). The content hashes are stored too, so a node that takes a cached output sees the
+the folder can run code when it is read (arrays are read with allow_pickle=False). The content hashes are stored too, so a node that takes a cached output sees the
 same input hash as after the original run, also where attributes come back as plain Python numbers. An output that
 cannot be stored this way (an object array) is simply not cached.
 """
@@ -17,13 +17,18 @@ import os
 import shutil
 
 import numpy as np
+import platformdirs
 import xarray as xr
 
 from tesselab.analysis import write_json
 
 
-def folder(project_root, fingerprint) -> str:
-    return os.path.join(project_root, "tesselab", "cache", fingerprint[:2], fingerprint)
+def default_folder() -> str:
+    return os.path.join(platformdirs.user_cache_dir("tesselab", appauthor=False), "results")
+
+
+def folder(root, fingerprint) -> str:
+    return os.path.join(root, fingerprint[:2], fingerprint)
 
 
 def _plain(value):
@@ -35,9 +40,9 @@ def _plain(value):
     raise TypeError(f"{type(value).__name__} cannot be cached")
 
 
-def load(project_root, fingerprint) -> dict | None:
+def load(root, fingerprint) -> dict | None:
     """{'outputs': ..., 'hashes': ..., 'diagnostics': ..., 'seconds': ...} or None if not cached."""
-    path = folder(project_root, fingerprint)
+    path = folder(root, fingerprint)
     meta = os.path.join(path, "meta.json")
     if not os.path.isfile(meta):
         return None
@@ -60,10 +65,10 @@ def load(project_root, fingerprint) -> dict | None:
         return None
 
 
-def store(project_root, fingerprint, result, hashes=None) -> bool:
+def store(root, fingerprint, result, hashes=None) -> bool:
     """Keep a result (hashes: {output: content hash}); False if an output cannot be stored (it is then simply not
     cached)."""
-    path = folder(project_root, fingerprint)
+    path = folder(root, fingerprint)
     temporary = path + f".tmp{os.getpid()}"
     try:
         os.makedirs(temporary, exist_ok=True)
@@ -94,5 +99,5 @@ def store(project_root, fingerprint, result, hashes=None) -> bool:
         return False
 
 
-def clear(project_root):
-    shutil.rmtree(os.path.join(project_root, "tesselab", "cache"), ignore_errors=True)
+def clear(root):
+    shutil.rmtree(root, ignore_errors=True)

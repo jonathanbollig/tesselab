@@ -3,7 +3,7 @@ tesselab check <module folder>: whether a module works, on its own sample data, 
 or says exactly what is wrong; the plots are rendered to <module>/check/ so that whoever builds the module (a person
 or an LLM) can look at them.
 
-1. Manifest: required fields, api supported, requires installed, every template's recognize matches the sample.
+1. Manifest: required fields, api supported, requires installed, every procedure's recognize matches the sample.
 2. Import: the node classes import in a fresh process within 2 s, without Qt.
 3. Parameters: defaults valid, an analysis file round-trips, migrations run.
 4. Templates: each builds an analysis on the sample (a temporary copy), and every node in it runs.
@@ -75,7 +75,7 @@ def check_module(folder, pictures=True) -> Report:
     except (ManifestError, OSError) as error:
         report.error(f"module.toml: {error}")
         return report
-    report.ok(f"manifest: {info.id} {info.version}, {len(info.nodes)} nodes, {len(info.templates)} templates")
+    report.ok(f"manifest: {info.id} {info.version}, {len(info.nodes)} nodes, {len(info.procedures)} procedures")
     for problem in info.problems:
         report.error(f"manifest: {problem}")
     if not info.nodes:
@@ -104,7 +104,7 @@ def check_module(folder, pictures=True) -> Report:
     except subprocess.TimeoutExpired:
         report.error("import: took more than 60 s")
         return report
-    registry = Registry(None, extra=[folder], user=False, builtin=True, entry_points=False)
+    registry = Registry(extra=[folder], user=False, builtin=True, entry_points=False)
     if info.id not in registry.modules or registry.modules[info.id].folder != folder:
         registry.modules[info.id] = info  # this folder wins over an installed module with the same id
     classes = {}
@@ -123,43 +123,48 @@ def check_module(folder, pictures=True) -> Report:
                 report.error(f"node {full_id.rpartition('/')[2]}: its default view {view!r} is no node")
             elif target is not None and getattr(target, "kind", "compute") != "view":
                 report.error(f"node {full_id.rpartition('/')[2]}: its default view {view!r} is no view")
-    # 4.-6., 8. templates on the sample
+    # 4.-6., 8. procedures on the sample
     sample = os.path.join(folder, "sample")
     if not os.path.isdir(sample):
         report.warn("no sample/ folder: nothing could be run on data (add a small real dataset)")
         return _module_tests(report, folder)
-    if not info.templates:
-        report.warn("no template: the nodes were not run on the sample (add a template that builds an analysis)")
+    if not info.procedures:
+        report.warn("no procedure: the nodes were not run on the sample (add a procedure that builds an analysis)")
     temporary = tempfile.mkdtemp(prefix="tesselab-check-")
     try:
-        from tesselab.project import Project, find_data, recognizes
-        root = os.path.join(temporary, "project")
-        shutil.copytree(sample, os.path.join(root, "sample"))
-        project = Project.create(root)
+        from tesselab.procedures import find_experiments
+        root = os.path.join(temporary, "sample")
+        shutil.copytree(sample, root)
+        cache_folder = os.path.join(temporary, "cache")
         number = 1
-        for template in info.templates.values():
+        for procedure in info.procedures.values():
             targets = []
-            if template.recognize:
-                targets = [f for f, matching in find_data(
-                    root, [template], detect=lambda t, f: registry.function(t.module, t.detect)(f))]
+            if procedure.recognize:
+                targets = find_experiments([root], [procedure], detect=lambda p, f: registry.function(
+                    p.module, p.detect)(f))[procedure.full_id]
                 if not targets:
-                    report.error(f"template {template.id}: its recognize {template.recognize} matches nothing in sample/")
+                    report.error(f"procedure {procedure.id}: its recognize {procedure.recognize} matches nothing in "
+                                 f"sample/")
                     continue
-                report.ok(f"template {template.id}: recognizes {', '.join(os.path.relpath(t, root) for t in targets)}")
+                report.ok(f"procedure {procedure.id}: recognizes "
+                          f"{', '.join(os.path.relpath(t, temporary) for t in targets)}")
+            elif procedure.experiment == "file":
+                targets = sorted(os.path.join(root, n) for n in os.listdir(root)
+                                 if os.path.isfile(os.path.join(root, n)))[:1] or [root]
             else:
-                targets = [os.path.join(root, "sample")]
-            if template.detect:
-                detect = registry.function(info, template.detect)
+                targets = [root]
+            if procedure.detect:
+                detect = registry.function(info, procedure.detect)
                 start = time.perf_counter()
                 found = detect(targets[0])
                 seconds = time.perf_counter() - start
                 if not found:
-                    report.error(f"template {template.id}: detect() rejects the sample (it should accept it)")
+                    report.error(f"procedure {procedure.id}: detect() rejects the sample (it should accept it)")
                 (report.ok if seconds < 0.05 else report.warn)(
-                    f"template {template.id}: detect() {'accepts' if found else 'rejects'} the sample in "
+                    f"procedure {procedure.id}: detect() {'accepts' if found else 'rejects'} the sample in "
                     f"{seconds * 1000:.0f} ms" + ("" if seconds < 0.05 else " (more than 50 ms: the explorer runs it "
                                                                           "for every folder)"))
-            number = _check_template(report, registry, project, template, targets[0], out, number, pictures)
+            number = _check_procedure(report, registry, cache_folder, procedure, targets[0], out, number, pictures)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     return _module_tests(report, folder)
@@ -220,27 +225,27 @@ def _check_declarations(report, full_id, cls):
                                                            report.entries) else f"node {name}: declarations checked")
 
 
-def _check_template(report, registry, project, template, target, out, number, pictures):
+def _check_procedure(report, registry, cache_folder, procedure, target, out, number, pictures):
     from tesselab.analysis import Analysis
     from tesselab.engine import Engine
     from tesselab.export import export_analysis
-    from tesselab.templates import new_analysis
+    from tesselab.procedures import new_analysis
     try:
-        analysis = new_analysis(registry, project, template.full_id, target)
+        analysis = new_analysis(registry, procedure.full_id, target)
     except Exception as error:
-        report.error(f"template {template.id}: building the analysis failed: {error}\n{traceback.format_exc()}")
+        report.error(f"procedure {procedure.id}: building the analysis failed: {error}\n{traceback.format_exc()}")
         return number
-    # round trip of the analysis file
+    # round trip of the analysis file (next to the copy of the sample)
     analysis.save()
-    loaded = Analysis.load(analysis.path)
+    loaded = Analysis.load(analysis.path, registry)
     if loaded.content() != analysis.content():
-        report.error(f"template {template.id}: the analysis file does not read back the same")
+        report.error(f"procedure {procedure.id}: the analysis file does not read back the same")
     else:
-        report.ok(f"template {template.id}: the analysis file round-trips")
+        report.ok(f"procedure {procedure.id}: the analysis file round-trips")
     force = [n for n, e in analysis.nodes.items() if registry.node_class(e["node"]).run_on == "button"]
-    first = Engine(registry, project).compute(analysis, force=force)
-    cache.clear(project.root)  # the second run computes too (a node with cache="disk" would read the first's result)
-    second = Engine(registry, project).compute(analysis, force=force)
+    first = Engine(registry, cache_folder).compute(analysis, force=force)
+    cache.clear(cache_folder)  # the second run computes too (a node with cache="disk" would read the first's result)
+    second = Engine(registry, cache_folder).compute(analysis, force=force)
     for name in analysis.order():
         result, again = first[name], second[name]
         cls = registry.node_class(analysis.nodes[name]["node"])
@@ -278,8 +283,8 @@ def _check_template(report, registry, project, template, target, out, number, pi
         report.ok(f"{label}: runs in {result.seconds * 1000:.0f} ms, outputs {', '.join(result.outputs)}")
     number = _check_plots(report, registry, analysis, first, out, number, pictures)
     try:
-        engine = Engine(registry, project)
-        pdf, js = export_analysis(engine, analysis, os.path.join(out, f"export_{template.id}.pdf"), results=first)
+        engine = Engine(registry, cache_folder)
+        pdf, js = export_analysis(engine, analysis, os.path.join(out, f"export_{procedure.id}.pdf"), results=first)
         with open(js) as f:
             json.load(f)
         report.ok(f"export: {os.path.basename(pdf)} and {os.path.basename(js)} written")
@@ -291,7 +296,7 @@ def _check_template(report, registry, project, template, target, out, number, pi
 def _check_plots(report, registry, analysis, results, out, number, pictures):
     from tesselab.engine import Engine
     from tesselab.plotspec import PlotSpec
-    engine = Engine(registry, None)
+    engine = Engine(registry)
     app = None
     if pictures:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

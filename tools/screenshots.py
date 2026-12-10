@@ -3,7 +3,7 @@ Screenshots of the window, offscreen, for looking at the design (the user choose
 pictures; look at scale 1.5 and 1.25, the user's screens): the whole window, its top left corner, scrolled down,
 and the graph window, each in light and dark.
 
-    python tools/screenshots.py <a .tesselab-session or project> <output folder> [scale, default 1.5]
+    python tools/screenshots.py <a .tesselab-view or a data folder> <output folder> [scale, default 1.5]
 
 Only reads; never saves.
 """
@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["QT_SCALE_FACTOR"] = sys.argv[3] if len(sys.argv) > 3 else "1.5"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 warnings.filterwarnings("ignore")
-# the window writes settings (theme, recent projects): into a temporary folder, never the user's
+# the window writes settings (theme, recent folders): into a temporary folder, never the user's
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="tesselab-tool-")
 
 if __name__ == "__main__":

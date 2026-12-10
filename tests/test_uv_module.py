@@ -10,8 +10,7 @@ kufner = pytest.importorskip("kufner_uv_analysis")
 
 from tesselab.engine import Engine
 from tesselab.modules import Registry
-from tesselab.project import Project
-from tesselab.templates import new_analysis
+from tesselab.procedures import find_experiments, new_analysis
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
 SAMPLE = os.path.join(os.path.dirname(os.path.dirname(kufner.__file__)), "sample")
@@ -23,7 +22,7 @@ def uv_project(tmp_path):
         pytest.skip("the kufner sample is not there")
     root = tmp_path / "uv"
     shutil.copytree(SAMPLE, root / "uridine")
-    return Project.create(root)
+    return str(root)
 
 
 def original(folder):
@@ -38,18 +37,17 @@ def original(folder):
     return exp, phi0
 
 
-def test_template_recognizes_and_reproduces_the_package(uv_project):
-    registry = Registry(uv_project.root, extra=[EXAMPLES], user=False, entry_points=False)
+def test_procedure_recognizes_and_reproduces_the_package(uv_project):
+    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
     assert "kufner.uv-photochemistry" in registry.modules, registry.errors
-    from tesselab.project import find_data
-    found = find_data(uv_project.root, registry.templates().values())
-    assert [os.path.basename(f) for f, _ in found] == ["uridine"]
-    analysis = new_analysis(registry, uv_project, "kufner.uv-photochemistry/quantum-yield", found[0][0])
-    engine = Engine(registry, uv_project)
+    found = find_experiments([uv_project], registry.procedures().values())["kufner.uv-photochemistry/quantum-yield"]
+    assert [os.path.basename(f) for f in found] == ["uridine"]
+    analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield", found[0])
+    engine = Engine(registry, os.path.join(uv_project, ".cache"))
     results = engine.compute(analysis)
     for name, result in results.items():
         assert result.ok, (name, result.diagnostics)
-    exp, phi0 = original(found[0][0])
+    exp, phi0 = original(found[0])
     steps = results["qy"].outputs["quantum_yields"]
     assert steps.quantum_yield.values.tobytes() == exp.steps.quantum_yield.values.tobytes()
     extrapolation = results["qy"].outputs["phi0_fit"]
@@ -67,10 +65,10 @@ def test_template_recognizes_and_reproduces_the_package(uv_project):
 
 def test_changing_lambda_reruns_only_the_quantum_yield(uv_project):
     """λ is an analysis variable: the quantum yield runs again; the markers and φ0(λ) only redraw."""
-    registry = Registry(uv_project.root, extra=[EXAMPLES], user=False, entry_points=False)
-    engine = Engine(registry, uv_project)
-    analysis = new_analysis(registry, uv_project, "kufner.uv-photochemistry/quantum-yield",
-                            os.path.join(uv_project.root, "uridine"))
+    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    engine = Engine(registry, os.path.join(uv_project, ".cache"))
+    analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield",
+                            os.path.join(uv_project, "uridine"))
     first = engine.compute(analysis)
     analysis.vars["lambda_spectrum"] = 265e-9  # the analysis variable: λ spectrum and both λ markers
     second = engine.compute(analysis)
@@ -84,10 +82,10 @@ def test_changing_lambda_reruns_only_the_quantum_yield(uv_project):
 def test_without_a_buffer_file_the_buffer_input_stays_empty(uv_project):
     """The buffer reader without a file gives nothing; the corrections run without a buffer (an optional input fed
     by nothing is left out, not an error)."""
-    registry = Registry(uv_project.root, extra=[EXAMPLES], user=False, entry_points=False)
-    engine = Engine(registry, uv_project)
-    analysis = new_analysis(registry, uv_project, "kufner.uv-photochemistry/quantum-yield",
-                            os.path.join(uv_project.root, "uridine"))
+    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    engine = Engine(registry, os.path.join(uv_project, ".cache"))
+    analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield",
+                            os.path.join(uv_project, "uridine"))
     with_buffer = engine.compute(analysis)["corrections"].outputs["spectra"].absorbance
     analysis.nodes["buffer_file"]["params"]["file"] = None
     results = engine.compute(analysis)
@@ -114,11 +112,11 @@ def test_the_view_in_the_window(uv_project):
             app.processEvents()
             time.sleep(0.01)
 
-    registry = Registry(uv_project.root, extra=[EXAMPLES], user=False, entry_points=False)
-    analysis = new_analysis(registry, uv_project, "kufner.uv-photochemistry/quantum-yield",
-                            os.path.join(uv_project.root, "uridine"))
+    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield",
+                            os.path.join(uv_project, "uridine"))
     analysis.save()
-    window = Window(uv_project.root, [EXAMPLES], inline=True)
+    window = Window(uv_project, [EXAMPLES], inline=True)
     window.resize(1400, 900)
     window.show()
     card = window.open_analysis(analysis.path)
@@ -144,6 +142,4 @@ def test_the_view_in_the_window(uv_project):
     dialog.close()
     for c in list(window.cards()):
         c.saved_content = c.analysis.state()
-        if c.analysis.graph is not None:
-            c.analysis.graph.saved = c.analysis.graph.doc
     window.close()

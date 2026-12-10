@@ -83,8 +83,11 @@ class TablePlot(tesselab.View):
     plots = [Plot("table", "Table", draw=plot_table, help="Every series of the table against its first column.")]
 
 
-def fill_template(folder, project):
-    """A data folder -> the template's placeholders: the first table file in it."""
-    names = sorted(n for n in os.listdir(folder) if n.lower().endswith((".csv", ".txt", ".tsv", ".dat")))
-    path = os.path.join(folder, names[0]) if names else folder
-    return {"name": os.path.basename(folder), "file": os.path.relpath(path, project).replace("\\", "/")}
+def fill_template(path, folder):
+    """A table file (or a data folder: the first table file in it) -> the procedure's placeholders, the file
+    relative to `folder` (where the analysis file lies)."""
+    if os.path.isdir(path):
+        names = sorted(n for n in os.listdir(path) if n.lower().endswith((".csv", ".txt", ".tsv", ".dat")))
+        path = os.path.join(path, names[0]) if names else path
+    name = os.path.splitext(os.path.basename(path))[0]
+    return {"name": name, "file": os.path.relpath(path, folder).replace("\\", "/")}

@@ -278,7 +278,7 @@ class Steps(tesselab.Node):
 
 
 def sample_params():
-    """The sample's numbers, which Quantum yield and φ₀(λ) both need (bound to analysis variables in the template)."""
+    """The sample's numbers, which Quantum yield and φ₀(λ) both need (bound to analysis variables in the procedure)."""
     return [
         P.Str("nucleosides", "", help="The nucleosides of the sample, e.g. UC (their absorption coefficients are "
                                       "summed)."),
@@ -648,11 +648,11 @@ class QuantumYieldView(tesselab.View):
                     Toggle("ignore_spectra", plots=["absorbance"])]
 
 
-# --- template ----------------------------------------------------------------------------------------------------------
-def _path(path, project):
+# --- procedure ---------------------------------------------------------------------------------------------------------
+def _path(path, base):
     if not path:
         return None
-    relative = os.path.relpath(path, project)
+    relative = os.path.relpath(path, base)
     return path.replace("\\", "/") if relative.startswith("..") else relative.replace("\\", "/")
 
 
@@ -662,18 +662,19 @@ def _beside(folder, name):
     return path if path and os.path.isfile(path) else None
 
 
-def fill_template(folder, project):
-    """The template's values for an experiment folder: from its analysis_params.json if it has one, otherwise the
+def fill_template(folder, base):
+    """The procedure's values for an experiment folder (paths relative to `base`, the folder the analysis file
+    lies in, which is the experiment folder itself): from its analysis_params.json if it has one, otherwise the
     package's defaults (params.load_params)."""
     from .uv_analysis.params import load_params
     p = load_params(folder, resolve=True)
     return {"label": p.get("label") or os.path.basename(folder), "comment": p.get("comment", ""),
-            "spectrum_file": _path(p["spectrum_file"], project), "buffer_file": _path(p.get("buffer_file"), project),
-            "power_folder": _path(p["power_folder"], project),
+            "spectrum_file": _path(p["spectrum_file"], base), "buffer_file": _path(p.get("buffer_file"), base),
+            "power_folder": _path(p["power_folder"], base),
             # the rig's records, next to the power folder (second series on)
-            "steps_file": _path(_beside(p["power_folder"], "steps.jsonl"), project),
-            "config_file": _path(_beside(p["power_folder"], "config.json"), project),
-            "nucleoside_spectrum_file": _path(p["nucleoside_spectrum_file"], project),
+            "steps_file": _path(_beside(p["power_folder"], "steps.jsonl"), base),
+            "config_file": _path(_beside(p["power_folder"], "config.json"), base),
+            "nucleoside_spectrum_file": _path(p["nucleoside_spectrum_file"], base),
             "skipfooter_spectra": p.get("skipfooter_spectra", 0),
             "combine_spectra": int(p.get("combine_spectra") or 0),
             "combine_spectra_method": p.get("combine_spectra_method", "last"),

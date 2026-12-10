@@ -16,9 +16,11 @@ files = ["*.csv", "*.txt", "*.tsv", "*.dat"]
 id = "table-plot"
 class = "nodes.py:TablePlot"
 
-[[templates]]
+[[procedures]]
 id = "table"
 name = "Table of series"
-file = "templates/table.json"
+file = "procedures/table.json"
 help = "One CSV file: the first column is x, every other column a series."
+experiment = "file"
+recognize = { any = ["*.csv", "*.tsv"] }
 fill = "nodes.py:fill_template"

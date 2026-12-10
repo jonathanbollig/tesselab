@@ -1,8 +1,6 @@
 """
-Dialogs: linking an input to another analysis, the command palette, the list of modules, a new analysis from a
-template.
+Dialogs: linking an input to another analysis, the command palette, the list of modules, choosing the procedures.
 """
-import json
 import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -12,12 +10,13 @@ from tesselab.analysis import Analysis, Source
 
 
 class LinkDialog(QtWidgets.QDialog):
-    """Choose an output of another analysis of the project as an input (a live link)."""
+    """Choose an output of another analysis as an input (a live link). files: the analysis files to offer (the open
+    analyses and the saved ones the explorer lists)."""
 
-    def __init__(self, card, project, analysis, engine):
+    def __init__(self, card, files, analysis, engine):
         super().__init__(card)
         self.setWindowTitle("Link to another analysis")
-        self.project, self.analysis, self.engine, self.source = project, analysis, engine, None
+        self.analysis, self.engine, self.source = analysis, engine, None
         layout = QtWidgets.QFormLayout(self)
         self.files = QtWidgets.QComboBox()
         self.instances = QtWidgets.QComboBox()
@@ -34,11 +33,11 @@ class LinkDialog(QtWidgets.QDialog):
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
         self.others = {}
-        for path in (project.analyses() if project else []):
+        for path in files:
             if analysis.path and os.path.abspath(path) == os.path.abspath(analysis.path):
                 continue
             try:
-                other = engine.open.get(os.path.abspath(path)) or Analysis.load(path)
+                other = engine.open.get(os.path.abspath(path)) or Analysis.load(path, engine.registry)
             except Exception:
                 continue
             self.others[path] = other
@@ -148,8 +147,8 @@ class ModulesDialog(QtWidgets.QDialog):
             item.setToolTip(3, "; ".join(module.problems) or module.description)
             for node in module.nodes.values():
                 QtWidgets.QTreeWidgetItem(item, [node.id, "", "", node.class_spec])
-            for template in module.templates.values():
-                QtWidgets.QTreeWidgetItem(item, [f"template: {template.name}", "", "", template.help])
+            for procedure in module.procedures.values():
+                QtWidgets.QTreeWidgetItem(item, [f"procedure: {procedure.name}", "", "", procedure.help])
             tree.addTopLevelItem(item)
         for error in registry.errors:
             tree.addTopLevelItem(QtWidgets.QTreeWidgetItem(["(could not be read)", "", "", error]))
@@ -164,43 +163,38 @@ class ModulesDialog(QtWidgets.QDialog):
         layout.addWidget(buttons)
 
 
-class TemplateDialog(QtWidgets.QDialog):
-    """Choose a template (and a data folder or file) for a new analysis."""
+class ProcedureDialog(QtWidgets.QDialog):
+    """Choose the procedures to work with (one or more): the explorer lists the experiments they recognize, one
+    section each. chosen: the full ids checked at first."""
 
-    def __init__(self, window, registry, project_root, folder=None, templates=None):
+    def __init__(self, window, registry, chosen=()):
         super().__init__(window)
-        self.setWindowTitle("New analysis from a template")
-        self.resize(560, 300)
-        self.registry, self.project_root, self.choice = registry, project_root, None
-        layout = QtWidgets.QFormLayout(self)
-        self.templates = QtWidgets.QComboBox()
-        for template in (templates or registry.templates().values()):
-            self.templates.addItem(f"{template.name}   ({template.module.name})", template.full_id)
-            self.templates.setItemData(self.templates.count() - 1, template.help, Qt.ItemDataRole.ToolTipRole)
-        self.templates.addItem("Empty analysis", "")
-        layout.addRow("Template", self.templates)
-        row = QtWidgets.QHBoxLayout()
-        self.folder = QtWidgets.QLineEdit(folder or project_root or "")
-        browse = QtWidgets.QToolButton(text="…")
-        browse.clicked.connect(self._browse)
-        row.addWidget(self.folder, 1)
-        row.addWidget(browse)
-        layout.addRow("Data folder", row)
-        self.label = QtWidgets.QLineEdit(os.path.basename(folder) if folder else "")
-        layout.addRow("Label", self.label)
+        self.setWindowTitle("Procedures")
+        self.resize(560, 380)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(QtWidgets.QLabel("Which procedures do you want to work with? The explorer lists the "
+                                          "experiments each of them recognizes in your folders.", wordWrap=True))
+        self.list = QtWidgets.QListWidget()
+        for procedure in sorted(registry.procedures().values(), key=lambda p: (p.user, p.name.lower())):
+            source = "your own" if procedure.user else procedure.module.name
+            item = QtWidgets.QListWidgetItem(f"{procedure.name}   ({source})")
+            item.setData(Qt.ItemDataRole.UserRole, procedure.full_id)
+            item.setToolTip(procedure.help or procedure.full_id)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if procedure.full_id in chosen else Qt.CheckState.Unchecked)
+            self.list.addItem(item)
+        self.list.itemDoubleClicked.connect(lambda item: item.setCheckState(
+            Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked))
+        layout.addWidget(self.list, 1)
+        if not self.list.count():
+            layout.addWidget(QtWidgets.QLabel("No procedure is installed: Modules → Modules… shows which modules were "
+                                              "found.", wordWrap=True, objectName="hint"))
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                              QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self._accept)
+        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addRow(buttons)
+        layout.addWidget(buttons)
 
-    def _browse(self):
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Data folder", self.folder.text())
-        if path:
-            self.folder.setText(path)
-            if not self.label.text():
-                self.label.setText(os.path.basename(path))
-
-    def _accept(self):
-        self.choice = (self.templates.currentData(), self.folder.text().strip(), self.label.text().strip())
-        self.accept()
+    def chosen(self) -> list[str]:
+        return [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.CheckState.Checked]

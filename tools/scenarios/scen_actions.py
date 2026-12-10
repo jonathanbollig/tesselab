@@ -10,7 +10,7 @@ if __name__ == "__main__":
     from PySide6 import QtCore, QtWidgets
 
     proj = sys.argv[1]
-    session = os.path.join(proj, "tesselab", "sessions", "two experiments.tesselab-session")
+    session = two_experiments(proj)
     app, window = setup(session)
     settle(app, 1)
     seen_modal = []
@@ -55,8 +55,8 @@ if __name__ == "__main__":
         settle(app, 0.4)
         if len(errors) > before:
             print("  -> problem in", name)
-        if not list(window.cards()):  # an action closed everything: open the session again
-            window.open_session(session)
+        if not list(window.cards()):  # an action closed everything: open the view again
+            window.open_path(session)
             settle(app, 1.5)
     # card and node ⋯ menus
     ANSWER["value"] = 0  # "Remove" etc.

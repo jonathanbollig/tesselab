@@ -8,8 +8,7 @@ import pytest
 from tesselab.check import check_module
 from tesselab.engine import Engine
 from tesselab.modules import Registry
-from tesselab.project import Project
-from tesselab.templates import new_analysis
+from tesselab.procedures import new_analysis
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
 TA = os.path.join(EXAMPLES, "transient_absorption")
@@ -35,11 +34,10 @@ def test_example_modules_pass_check(name, tmp_path):
 def ta(tmp_path):
     root = tmp_path / "ta"
     shutil.copytree(os.path.join(TA, "sample"), root / "sample")
-    project = Project.create(root)
-    registry = Registry(project.root, extra=[EXAMPLES], user=False, entry_points=False)
-    analysis = new_analysis(registry, project, "org.tesselab.transient-absorption/global-analysis",
-                            os.path.join(project.root, "sample", "ta_run"))
-    return Engine(registry, project), analysis
+    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    analysis = new_analysis(registry, "org.tesselab.transient-absorption/global-analysis",
+                            os.path.join(root, "sample", "ta_run"))
+    return Engine(registry, str(tmp_path / "cache")), analysis
 
 
 def test_global_fit_recovers_the_lifetimes(ta):
@@ -82,7 +80,7 @@ def test_ta_crosshair_and_pick_in_the_window(ta, qapp_ta):
     from tesselab.gui.window import Window
     engine, analysis = ta
     analysis.save()
-    window = Window(engine.project.root, [EXAMPLES], inline=True)
+    window = Window(os.path.dirname(os.path.dirname(analysis.path)), [EXAMPLES], inline=True)
     window.resize(1400, 1000)
     window.show()
     card = window.open_analysis(analysis.path)
@@ -112,8 +110,6 @@ def test_ta_crosshair_and_pick_in_the_window(ta, qapp_ta):
     assert len(map_group._handlers) == before
     for c in list(window.cards()):  # nothing to save: closing asks no question (a real dialog would block here)
         c.saved_content = c.analysis.state()
-        if c.analysis.graph is not None:
-            c.analysis.graph.saved = c.analysis.graph.doc
     window.close()
 
 
