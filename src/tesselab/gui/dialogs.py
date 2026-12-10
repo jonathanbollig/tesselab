@@ -165,40 +165,306 @@ class ModulesDialog(QtWidgets.QDialog):
 
 
 class ProcedureDialog(QtWidgets.QDialog):
-    """Choose the procedures to work with (one or more): the explorer lists the experiments they recognize, one
-    section each. chosen: the full ids checked at first."""
+    """The popup at start (and File → Choose procedures…): which procedures to work with, one or more (the explorer
+    lists the experiments each recognizes, one section each), or, with views given, a saved view to continue
+    instead. Exactly one of the two is chosen: a click on a procedure chooses the procedures, a click on a view that
+    view. choice() is ("procedures", [full ids]) or ("view", path). chosen: the full ids checked at first; views:
+    the paths of recently used views, the last one first (None: no views section, as from the menu)."""
 
-    def __init__(self, window, registry, chosen=()):
+    def __init__(self, window, registry, chosen=(), views=None):
         super().__init__(window)
-        self.setWindowTitle("Procedures")
-        self.resize(560, 380)
+        from tesselab.gui import theme
+        start = views is not None
+        self.registry = registry
+        self.setWindowTitle("Tesselab" if start else "Procedures")
+        self.setObjectName("nice_dialog")
+        self.setStyleSheet(_dialog_style(theme) + self._style(theme))
+        self.mode, self.view = "procedures", None
+        self.checks, self.view_rows = {}, {}
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(QtWidgets.QLabel("Which procedures do you want to work with? The explorer lists the "
-                                          "experiments each of them recognizes in your folders.", wordWrap=True))
-        self.list = QtWidgets.QListWidget()
-        for procedure in sorted(registry.procedures().values(), key=lambda p: (p.user, p.name.lower())):
-            source = "your own" if procedure.user else procedure.module.name
-            item = QtWidgets.QListWidgetItem(f"{procedure.name}   ({source})")
-            item.setData(Qt.ItemDataRole.UserRole, procedure.full_id)
-            item.setToolTip(procedure.help or procedure.full_id)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if procedure.full_id in chosen else Qt.CheckState.Unchecked)
-            self.list.addItem(item)
-        self.list.itemDoubleClicked.connect(lambda item: item.setCheckState(
-            Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked))
-        layout.addWidget(self.list, 1)
-        if not self.list.count():
-            layout.addWidget(QtWidgets.QLabel("No procedure is installed: Modules → Modules… shows which modules were "
-                                              "found.", wordWrap=True, objectName="hint"))
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                             QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        layout.addLayout(_dialog_header(
+            theme.app_icon().pixmap(QtCore.QSize(38, 38), self.devicePixelRatioF()), "app_badge",
+            "Welcome to Tesselab" if start else "Choose the procedures",
+            "Choose the procedures to work with, or continue a saved view." if start else
+            "The explorer lists the experiments each procedure recognizes in your folders."))
+
+        body = QtWidgets.QWidget(objectName="rows")
+        rows = QtWidgets.QVBoxLayout(body)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(6)
+        procedures = sorted(registry.procedures().values(), key=lambda p: (p.user, p.name.lower()))
+        self.procedure_section = self._section(rows, "Procedures",
+                                               "The explorer lists the experiments they recognize in your folders."
+                                               if start else "")
+        for procedure in procedures:
+            rows.addWidget(self._procedure_row(procedure, procedure.full_id in chosen))
+        if not procedures:
+            rows.addWidget(self._empty("No procedure is installed: Modules → Modules… shows which modules were "
+                                       "found."))
+        if start:
+            rows.addSpacing(8)
+            self.view_section = self._section(rows, "Saved views", "A view opens its folders, procedures and tabs "
+                                                                    "again.")
+            for i, path in enumerate(views):
+                rows.addWidget(self._view_row(path, last=i == 0))
+            if not views:
+                rows.addWidget(self._empty("No view saved yet. ☰ → Save the view (Ctrl+Alt+S) keeps the folders, "
+                                           "procedures and tabs, to open them here next time."))
+        rows.addStretch()
+        scroll = QtWidgets.QScrollArea(objectName="rows_scroll", widgetResizable=True)
+        scroll.setWidget(body)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        body.adjustSize()
+        scroll.setMinimumHeight(min(body.sizeHint().height(), 480))
+        scroll.setMinimumWidth(max(500, body.sizeHint().width()))
+        layout.addWidget(scroll, 1)
+
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.setSpacing(6)
+        if start:
+            browse = QtWidgets.QPushButton("Open another view…", objectName="link", flat=True)
+            browse.setCursor(Qt.CursorShape.PointingHandCursor)
+            browse.clicked.connect(self._browse)
+            bottom.addWidget(browse)
+        bottom.addStretch()
+        cancel = QtWidgets.QPushButton("Not now" if start else "Cancel")
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(cancel)
+        self.go = QtWidgets.QPushButton(objectName="go")
+        self.go.setDefault(True)
+        self.go.clicked.connect(self.accept)
+        bottom.addWidget(self.go)
+        layout.addLayout(bottom)
+        self.resize(self.sizeHint().width(), self.sizeHint().height())
+        self._update()
+
+    # --- parts ----------------------------------------------------------------------------------------------------
+    def _section(self, rows, title, hint):
+        section = QtWidgets.QWidget(objectName="section_head")
+        lay = QtWidgets.QHBoxLayout(section)
+        lay.setContentsMargins(2, 0, 2, 0)
+        lay.setSpacing(10)
+        lay.addWidget(QtWidgets.QLabel(title.upper(), objectName="section"))
+        if hint:
+            lay.addWidget(QtWidgets.QLabel(hint, objectName="hint"), 1)
+        else:
+            lay.addStretch()
+        rows.addWidget(section)
+        return section
+
+    def _empty(self, text):
+        label = QtWidgets.QLabel(text, objectName="empty", wordWrap=True)
+        return label
+
+    def _procedure_row(self, procedure, checked):
+        row = _ClickRow(objectName="choice_row")
+        grid = QtWidgets.QGridLayout(row)
+        grid.setContentsMargins(12, 8, 12, 9)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(1)
+        check = QtWidgets.QCheckBox()
+        check.setChecked(checked)
+        check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        check.toggled.connect(lambda _: self._choose_procedures())
+        grid.addWidget(check, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+        name = QtWidgets.QLabel(procedure.name, objectName="name")
+        grid.addWidget(name, 0, 1)
+        source = QtWidgets.QLabel("your own" if procedure.user else procedure.module.name, objectName="tag")
+        grid.addWidget(source, 0, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        if procedure.help:
+            text = procedure.help.strip().splitlines()[0]
+            help_ = QtWidgets.QLabel(text, objectName="where", wordWrap=True)
+            grid.addWidget(help_, 1, 1, 1, 2)
+        grid.setColumnStretch(1, 1)
+        row.setToolTip(procedure.full_id)
+        row.clicked.connect(check.toggle)
+        self.checks[procedure.full_id] = (check, row)
+        return row
+
+    def _view_row(self, path, last):
+        row = _ClickRow(objectName="choice_row")
+        grid = QtWidgets.QGridLayout(row)
+        grid.setContentsMargins(12, 8, 12, 9)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(1)
+        radio = QtWidgets.QLabel(objectName="radio")
+        radio.setFixedSize(14, 14)
+        grid.addWidget(radio, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+        name = os.path.basename(path)
+        from tesselab.gui.explorer import VIEW_SUFFIX
+        name = name[:-len(VIEW_SUFFIX)] if name.endswith(VIEW_SUFFIX) else name
+        grid.addWidget(QtWidgets.QLabel(name, objectName="name"), 0, 1)
+        if last:
+            grid.addWidget(QtWidgets.QLabel("last used", objectName="pill"), 0, 2,
+                           Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        summary, folder = view_summary(path, self.registry)
+        grid.addWidget(QtWidgets.QLabel(summary, objectName="summary"), 1, 1, 1, 2)
+        where = QtWidgets.QLabel(folder, objectName="where")
+        where.setToolTip(path)
+        grid.addWidget(where, 2, 1, 1, 2)
+        grid.setColumnStretch(1, 1)
+        row.setToolTip(path)
+        row.clicked.connect(lambda: self._choose_view(path))
+        row.double_clicked.connect(lambda: (self._choose_view(path), self.accept()))
+        self.view_rows[path] = row
+        return row
+
+    # --- the choice ---------------------------------------------------------------------------------------------
+    def _browse(self):
+        from tesselab.gui.explorer import VIEW_SUFFIX
+        start = os.path.dirname(next(iter(self.view_rows), "")) or os.path.expanduser("~")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open a view", start, f"Views (*{VIEW_SUFFIX})")
+        if path:
+            self._choose_view(os.path.abspath(path))
+            self.accept()
+
+    def _choose_procedures(self):
+        self.mode, self.view = "procedures", None
+        self._update()
+
+    def _choose_view(self, path):
+        self.mode, self.view = "view", path
+        self._update()
 
     def chosen(self) -> list[str]:
-        return [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())
-                if self.list.item(i).checkState() == Qt.CheckState.Checked]
+        return [full_id for full_id, (check, _) in self.checks.items() if check.isChecked()]
+
+    def choice(self):
+        return ("view", self.view) if self.mode == "view" else ("procedures", self.chosen())
+
+    def _update(self):
+        on = self.mode == "procedures"
+        for check, row in self.checks.values():
+            _set_property(row, "state", ("selected" if check.isChecked() else "") if on else "inactive")
+        for path, row in self.view_rows.items():
+            _set_property(row, "state", "selected" if path == self.view else ("" if not on else "inactive"))
+        if on:
+            n = len(self.chosen())
+            self.go.setText("Start" if not n else "Start with 1 procedure" if n == 1 else f"Start with {n} procedures")
+        else:
+            from tesselab.gui.explorer import VIEW_SUFFIX
+            name = os.path.basename(self.view)
+            self.go.setText(f"Open the view “{name[:-len(VIEW_SUFFIX)] if name.endswith(VIEW_SUFFIX) else name}”")
+
+    @staticmethod
+    def _style(theme):
+        t = theme.current()
+        return f"""
+#app_badge {{ background: transparent; }}
+#section_head #hint {{ font-size: 11.5px; }}
+#choice_row {{ background: {t['tile']}; border: 1px solid {t['border']}; border-radius: {theme.TILE_R}px; }}
+#choice_row:hover {{ border-color: {t['plot_axis']}; }}
+#choice_row[state="selected"] {{ border-color: {t['accent']}; background: {t['accent_light']}; }}
+#choice_row[state="inactive"] {{ background: transparent; }}
+#choice_row[state="inactive"] #name, #choice_row[state="inactive"] #summary {{ color: {t['muted']}; }}
+#choice_row #name {{ font-size: 14px; font-weight: 600; }}
+#choice_row #where {{ color: {t['muted']}; font-size: 11.5px; }}
+#choice_row #summary {{ color: {t['ink2']}; }}
+#choice_row #tag {{ color: {t['muted']}; font-size: 11.5px; }}
+#choice_row #pill {{ color: {t['accent']}; border: 1px solid {t['accent']}; border-radius: 8px; padding: 0 7px;
+                     font-size: 11px; }}
+#choice_row #radio {{ border: 1px solid {t['field_border']}; border-radius: 7px; background: {t['field']}; }}
+#choice_row[state="selected"] #radio {{ border: 4px solid {t['accent']}; background: {t['field']}; }}
+#empty {{ color: {t['muted']}; border: 1px dashed {t['border']}; border-radius: {theme.TILE_R}px; padding: 10px; }}
+"""
+
+
+class _ClickRow(QtWidgets.QFrame):
+    """A row that acts on a click anywhere in it (its labels pass the mouse on)."""
+    clicked = QtCore.Signal()
+    double_clicked = QtCore.Signal()
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.double_clicked.emit()
+        super().mouseDoubleClickEvent(event)
+
+
+def view_summary(path, registry=None) -> tuple[str, str]:
+    """A saved view in two short lines: what it holds ("2 tabs · 3 experiments · kufner quantum yield") and where it is
+    and when it was saved."""
+    import json
+    import time
+    try:
+        with open(path, encoding="utf-8") as f:
+            view = json.load(f)
+        tabs = view.get("tabs", [])
+        analyses = sum(len(tab.get("analyses", [])) for tab in tabs)
+        folders = len(view.get("folders", []))
+        parts = [f"{len(tabs)} tab{'s' * (len(tabs) != 1)}",
+                 f"{analyses} experiment{'s' * (analyses != 1)}",
+                 f"{folders} folder{'s' * (folders != 1)}"]
+        known = registry.procedures() if registry is not None else {}
+        procedures = [known[p].name if p in known else p.rpartition("/")[2].replace("-", " ")
+                      for p in view.get("procedures", [])]
+        if procedures:
+            parts.append(", ".join(procedures))
+        summary = "  ·  ".join(parts)
+    except (OSError, ValueError, AttributeError):
+        summary = "cannot be read"
+    try:
+        stamp = os.path.getmtime(path)
+        day = time.strftime("%Y-%m-%d", time.localtime(stamp))
+        when = ("today " if day == time.strftime("%Y-%m-%d") else time.strftime("%-d %b %Y, ", time.localtime(stamp))) \
+            + time.strftime("%H:%M", time.localtime(stamp))
+    except OSError:
+        when = ""
+    folder = os.path.dirname(path).replace(os.path.expanduser("~"), "~", 1)
+    return summary, f"{folder}  ·  saved {when}" if when else folder
+
+
+def _set_property(widget, name, value):
+    """A style property, and the style sheet applied again to the widget and what it holds."""
+    if widget.property(name) == value:
+        return
+    widget.setProperty(name, value)
+    for w in [widget, *widget.findChildren(QtWidgets.QWidget)]:
+        w.style().unpolish(w)
+        w.style().polish(w)
+
+
+def _dialog_header(pixmap, badge_name, title, text):
+    """The top of a dialog in the window's own look: a round badge, a title and a line under it."""
+    top = QtWidgets.QHBoxLayout()
+    top.setSpacing(12)
+    badge = QtWidgets.QLabel(objectName=badge_name)
+    badge.setPixmap(pixmap)
+    badge.setFixedSize(38, 38)
+    badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    top.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+    heading = QtWidgets.QVBoxLayout()
+    heading.setSpacing(2)
+    heading.addWidget(QtWidgets.QLabel(title, objectName="label"))
+    heading.addWidget(QtWidgets.QLabel(text, objectName="hint", wordWrap=True))
+    top.addLayout(heading, 1)
+    return top
+
+
+def _dialog_style(theme) -> str:
+    """What the window's own dialogs (start, unsaved changes) share: the card background, see-through scroll areas,
+    the main button."""
+    t = theme.current()
+    return f"""
+#nice_dialog {{ background: {t['card']}; }}
+#rows, #rows_scroll, #rows_scroll > QWidget > QWidget {{ background: transparent; }}
+#badge {{ background: {t['amber']}; border-radius: 19px; }}
+#link {{ color: {t['accent']}; padding: 3px 6px; }}
+#link:hover {{ text-decoration: underline; background: transparent; }}
+#go {{ background: {t['accent']}; color: white; border-color: {t['accent']}; padding: 4px 14px; font-weight: 600; }}
+#go:hover {{ background: {t['accent']}; }}
+"""
 
 
 class UnsavedDialog(QtWidgets.QDialog):
@@ -212,28 +478,17 @@ class UnsavedDialog(QtWidgets.QDialog):
         super().__init__(parent)
         from tesselab.gui import theme
         self.setWindowTitle("Unsaved changes")
-        self.setObjectName("unsaved_dialog")
-        self.setStyleSheet(self._style(theme))
+        self.setObjectName("nice_dialog")
+        self.setStyleSheet(_dialog_style(theme) + self._style(theme))
         self.choices, self.rows = {}, {}
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 14)
         layout.setSpacing(10)
-        top = QtWidgets.QHBoxLayout()
-        top.setSpacing(12)
-        badge = QtWidgets.QLabel(objectName="badge")
-        badge.setPixmap(theme.icon("save", "#ffffff").pixmap(QtCore.QSize(22, 22), self.devicePixelRatioF()))
-        badge.setFixedSize(38, 38)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        top.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
-        heading = QtWidgets.QVBoxLayout()
-        heading.setSpacing(2)
-        heading.addWidget(QtWidgets.QLabel(title, objectName="label"))
         n = len(entries)
-        heading.addWidget(QtWidgets.QLabel(
+        layout.addLayout(_dialog_header(
+            theme.icon("save", "#ffffff").pixmap(QtCore.QSize(22, 22), self.devicePixelRatioF()), "badge", title,
             "This experiment has unsaved changes." if n == 1 else f"{n} experiments have unsaved changes. "
-            f"Choose for each whether to keep them.", objectName="hint", wordWrap=True))
-        top.addLayout(heading, 1)
-        layout.addLayout(top)
+            f"Choose for each whether to keep them."))
 
         rows = QtWidgets.QWidget(objectName="rows")
         rows_layout = QtWidgets.QVBoxLayout(rows)
@@ -350,11 +605,7 @@ class UnsavedDialog(QtWidgets.QDialog):
         t = theme.current()
         red = t["roles"]["error"]
         red_light = "#3d2220" if t["dark"] else "#fbe9e7"
-        r = theme.CONTROL_R
         return f"""
-#unsaved_dialog {{ background: {t['card']}; }}
-#rows, #rows_scroll, #rows_scroll > QWidget > QWidget {{ background: transparent; }}
-#badge {{ background: {t['amber']}; border-radius: 19px; }}
 #unsaved_row {{ background: {t['tile']}; border: 1px solid {t['border']}; border-radius: {theme.TILE_R}px; }}
 #unsaved_row[discard="true"] {{ background: transparent; border-style: dashed; }}
 #unsaved_row #dot {{ background: {t['amber']}; border-radius: 4px; }}
@@ -371,10 +622,6 @@ class UnsavedDialog(QtWidgets.QDialog):
                               border-right: 1px solid {t['accent']}; }}
 #unsaved_row #discard:checked {{ background: {red_light}; color: {red}; border: 1px solid {red}; }}
 #unsaved_row #save:!checked, #unsaved_row #discard:!checked {{ color: {t['muted']}; }}
-#link {{ color: {t['accent']}; padding: 3px 6px; }}
-#link:hover {{ text-decoration: underline; background: transparent; }}
-#go {{ background: {t['accent']}; color: white; border-color: {t['accent']}; padding: 4px 14px; font-weight: 600; }}
-#go:hover {{ background: {t['accent']}; }}
 #go[discarding="true"] {{ background: {red}; border-color: {red}; }}
 """
 

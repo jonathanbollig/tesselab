@@ -322,7 +322,7 @@ class Window(QtWidgets.QMainWindow):
         self.explorer.show_edited.connect(self._show_edited)
         self.explorer.add_folder.connect(self.choose_folder)
         self.explorer.remove_folder.connect(self.remove_folder)
-        self.explorer.choose_procedures.connect(self.choose_procedures)
+        self.explorer.choose_procedures.connect(lambda: self.choose_procedures())
         self.tabs = Tabs()
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(lambda i: (self._tab_changed(), self._update_explorer()))
@@ -423,7 +423,7 @@ class Window(QtWidgets.QMainWindow):
         self.recent_menu = file.addMenu("Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         file.addSeparator()
-        add(file, "Choose procedures…", self.choose_procedures, "Ctrl+Shift+O")
+        add(file, "Choose procedures…", lambda: self.choose_procedures(), "Ctrl+Shift+O")
         self.procedure_menu = file.addMenu("Procedures")
         self.procedure_menu.aboutToShow.connect(self._fill_procedures)
         file.addSeparator()
@@ -610,13 +610,18 @@ class Window(QtWidgets.QMainWindow):
         if not menu.actions():
             menu.addAction("(no procedure installed)").setEnabled(False)
 
-    def choose_procedures(self) -> bool:
-        """The popup: which procedures to work with (the last choice preselected)."""
+    def choose_procedures(self, views=None) -> bool:
+        """The popup: which procedures to work with (the last choice preselected), or one of the saved views given
+        (at start: the recently used ones; None: no views section)."""
         from tesselab.gui.dialogs import ProcedureDialog
-        dialog = ProcedureDialog(self, self.registry, self.chosen)
+        dialog = ProcedureDialog(self, self.registry, self.chosen, views)
         if not dialog.exec():
             return False
-        self.set_chosen(dialog.chosen())
+        kind, value = dialog.choice()
+        if kind == "view":
+            self.open_view(value)
+        else:
+            self.set_chosen(value)
         return True
 
     def set_chosen(self, chosen):
@@ -667,7 +672,7 @@ class Window(QtWidgets.QMainWindow):
         if path:
             self.open_path(path)
         if not (path and (path.endswith(VIEW_SUFFIX) or path.endswith(".json"))):
-            self.choose_procedures()
+            self.choose_procedures(views=self.recent("recent_views")[:5])
 
     def open_experiment(self, procedure_id, experiment, tab=None):
         """An experiment worked through a procedure: its saved analysis if there is one, else a new one (unsaved

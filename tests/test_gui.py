@@ -440,6 +440,31 @@ def test_unsaved_dialog(qapp):
     assert "+ 5 more" in dialog.rows[2].findChild(QtWidgets.QLabel, "changes").text()
 
 
+def test_start_dialog_chooses_procedures_or_a_view(window, work, qapp, monkeypatch):
+    """The popup at start: procedures, or one of the recently used views; a click on one side chooses that side."""
+    from PySide6 import QtWidgets
+    from tesselab.gui.dialogs import ProcedureDialog
+    window.open_analysis(mix_analysis(work, "a"))
+    view = os.path.join(work.root, "v.tesselab-view")
+    window.write_view(view)
+    ids = list(window.registry.procedures())
+    dialog = ProcedureDialog(window, window.registry, ids[:1], [view])
+    assert dialog.choice() == ("procedures", ids[:1]) and dialog.go.text() == "Start with 1 procedure"
+    dialog.view_rows[view].clicked.emit()
+    assert dialog.choice() == ("view", view) and dialog.go.text() == "Open the view “v”"
+    assert dialog.checks[ids[0]][1].property("state") == "inactive"
+    dialog.checks[ids[1]][0].setChecked(True)  # a procedure ticked: the procedures again
+    assert dialog.choice()[0] == "procedures" and sorted(dialog.choice()[1]) == sorted(ids[:2])
+    empty = ProcedureDialog(window, window.registry, (), [])  # at start, no view saved yet
+    assert empty.findChild(QtWidgets.QLabel, "empty") is not None
+    assert ProcedureDialog(window, window.registry).findChild(QtWidgets.QLabel, "empty") is None  # from the menu
+
+    opened = []
+    monkeypatch.setattr(window, "open_view", opened.append)
+    monkeypatch.setattr(ProcedureDialog, "exec", lambda self: (self._choose_view(view), 1)[1])
+    assert window.choose_procedures([view]) and opened == [view]
+
+
 def test_experiments_in_the_explorer(window, work, qapp):
     """The explorer lists, per chosen procedure, the experiments it recognizes, '(new)' until an analysis is saved
     next to the data; opening one makes it from the procedure, unsaved until saved."""
