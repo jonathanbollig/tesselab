@@ -526,3 +526,11 @@ def test_a_module_saved_half_way_is_stale_not_an_error(tmp_path):
     with open(os.path.join(folder, "nodes.py"), "a", encoding="utf-8") as f:
         f.write("\ndef broken(:\n")
     assert worker.run_task(task).get("stale")
+
+
+def test_bind_swaps_and_chains_variables():
+    data = xr.Dataset({"a": ("n", [1.0, 2.0]), "b": ("n", [3.0, 4.0]), "c": ("n", [5.0, 6.0])})
+    swapped = bind(Signature(a=Var("n"), b=Var("n")), data, {"a": "b", "b": "a"})
+    assert list(swapped.a.values) == [3, 4] and list(swapped.b.values) == [1, 2]
+    chained = bind(Signature(b=Var("n"), c=Var("n")), data, {"b": "a", "c": "b"})
+    assert list(chained.b.values) == [1, 2] and list(chained.c.values) == [3, 4]

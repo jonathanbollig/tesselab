@@ -144,8 +144,12 @@ def bind(signature, dataset, binding=None):
     out = out.drop_vars([n for n in in_the_way if n not in out.dims])
     # coordinates that are bound to a name of the signature become data variables of that name (a dimension
     # coordinate keeps its place too: e.g. col_pos = the wavelength coordinate)
-    for source, name in rename_vars.items():
-        out[name] = out[source].variable.copy() if source in out.dims else out[source].reset_coords(drop=True)
+    # (read from the data as given, not from `out`: in a swap (a -> b, b -> a) or a chain (a -> b, b -> c) a source
+    # may already have been overwritten)
+    taken = {name: dataset[source].variable.copy() if source in dataset.dims else dataset[source].reset_coords(drop=True)
+             for source, name in rename_vars.items()}
+    for name, value in taken.items():
+        out[name] = value
     if renamed_dims:
         # in two steps, so that a placeholder may be the name of another dimension of the data (e.g. SVD weights
         # (n, component) bound as (n, m) while the data also have an m): first to temporary names, the dimensions in
