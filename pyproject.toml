@@ -29,8 +29,8 @@ dependencies = [
     "platformdirs",
 ]
 
-[project.optional-dependencies]
-test = ["pytest"]
+[dependency-groups]
+dev = ["pytest"]  # for development only (PEP 735): uv sync installs it, pip with --group dev
 
 [project.urls]
 Homepage = "https://github.com/jonathanbollig/tesselab"
@@ -42,6 +42,9 @@ tesselab-cli = "tesselab.cli:main"
 [project.gui-scripts]
 tesselab = "tesselab.cli:main"
 
+[tool.uv]
+compile-bytecode = true  # .pyc files at install, as pip makes them: without them every start compiles numpy, pandas, xarray again where bytecode is not written (2 s instead of 0.4)
+
 [tool.setuptools.dynamic]
 version = { attr = "tesselab.__version__" }  # the one place to change at a release
 
@@ -49,7 +52,7 @@ version = { attr = "tesselab.__version__" }  # the one place to change at a rele
 where = ["src"]
 
 [tool.setuptools.package-data]
-tesselab = ["builtin_modules/**/*", "AGENTS.md", "scaffold/**/*"]
+tesselab = ["builtin_modules/**/*", "AGENTS.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

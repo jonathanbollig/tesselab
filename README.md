@@ -74,7 +74,7 @@ Python 3.11 or newer. The examples and their sample data are in this repository,
 ```
 git clone https://github.com/jonathanbollig/tesselab.git
 cd tesselab
-pip install -e .
+pip install -e .          # or: uv sync, then put uv run before each tesselab command
 tesselab init demo
 mkdir demo/data
 cp -r examples/modules/transient_absorption/sample/ta_run demo/data/
@@ -99,7 +99,7 @@ Under "New data" in the explorer, double-click `data/ta_run`: the template makes
 ## Documentation and tests
 - [AGENTS.md](https://github.com/jonathanbollig/tesselab/blob/main/src/tesselab/AGENTS.md): the module protocol, for people and LLMs; copied into every new module.
 - [CLAUDE.md](https://github.com/jonathanbollig/tesselab/blob/main/CLAUDE.md): how the code is organized, the decisions and their reasons, how to work on it.
-- `pytest` runs the tests: the core, the window (offscreen) and the examples. It takes several minutes; the comparison with the original `kufner_uv_analysis` is skipped where that package is not installed.
+- `uv run pytest` (or `pytest` in an environment with Tesselab and pytest) runs the tests: the core, the window (offscreen) and the examples. It takes several minutes; the comparison with the original `kufner_uv_analysis` is skipped where that package is not installed.
 - `docs/images/` holds the pictures of this page; `tools/readme_images.py` and `tools/readme_diagrams.py` make them again.
 ## License
 None yet, see the note at the top.

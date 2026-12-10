@@ -7,7 +7,7 @@ Taken over from kufner_uv_analysis's CLAUDE.md, where they were learned:
 - **Keep the code simple and readable.** No over-engineering; do what was asked, list further ideas as proposals.
 - **Never change the physics silently.** The UV module must stay bit-identical to kufner_uv_analysis, where that package is installed (`tools/compare_uv.py`, `tests/test_uv_module.py`).
 - **Real choices go to the user**, with options and a recommendation; visual choices with rendered screenshots.
-- **Ask before changing the user's configuration** (conda environment, fish functions, settings). Tesselab runs from the source tree with `PYTHONPATH=src`, or after `pip install -e .`.
+- **Ask before changing the user's configuration** (conda environment, fish functions, settings). Tesselab runs from the source tree with `PYTHONPATH=src`, after `pip install -e .`, or in the project environment of uv (`uv sync`, then `uv run …`).
 - **The user may be running a viewer.** Never stop processes by name, only by PID. Never write into the user's real data folders; work on copies.
 - **Commits**: only when the user asks; one topic per commit; the subject says what changed, the body why and how it was checked.
 - **Style**: plain English, short sentences, explain the why in docstrings; Markdown without hard wrapping and without blank lines around headings.
@@ -103,7 +103,7 @@ notes/, scratch/, CLAUDE.local.md       private, not in git (working notes, test
 - Look and speed: `python tools/screenshots.py <session> <folder> [1.25]` and `python tools/measure_drag.py <session> [--profile]`; both read only and keep the window's settings in a temporary folder. Show the user rendered screenshots for visual choices.
 - A test project from real data: copy experiment folders (read-only source) into a new folder, e.g. `cp -r <experiment folder> <project>/data/`, then open `<project>`: the UV template recognizes them (New data) and takes over their `analysis_params.json`.
 - Long runs (the full suite, scripts that open windows) under a memory watch: on 2026-11-22 a runaway test process grew to 25 GB and the kernel's OOM killer closed the Claude app with it (they share a systemd scope). Sample the RSS and kill the PID above ~2.5 GB (`kill -ABRT` makes pytest's faulthandler print the stack); after stopping a background shell, check that its Python child is gone.
-- Run everything with one environment's Python, from the repository root: `python -m pytest` (conftest adds src/).
+- Run everything with one environment's Python, from the repository root: `uv run python -m pytest` (conftest adds src/). The environment is uv's `.venv/` (not in git), made by `uv sync` from pyproject.toml and `uv.lock` (in git, the exact versions); pytest is in the `dev` dependency group, which `uv sync` installs. `uv sync` removes whatever is not in the lock file; `uv run` does not.
 ## Releasing
 - The version lives in one place, `__version__` in `src/tesselab/__init__.py` (pyproject.toml reads it). The tag is `v<version>`; the workflow refuses a release whose tag differs.
 - `.github/workflows/publish.yml` builds the wheel and the source archive, runs `twine check --strict` and uploads with PyPI's trusted publishing (no token is stored anywhere). It never runs on a push: start it by hand (Actions > Publish to PyPI > Run workflow: testpypi or pypi) or publish a GitHub release (uploads to pypi).
