@@ -195,8 +195,8 @@ def test_graph_view_and_theme_and_export(window, project, qapp, tmp_path):
     card = window.open_analysis(mix_analysis(project))
     settle(qapp)
     kinds = {"plot": "view", "svd_view": "view"}  # views in the last column
-    assert layout_graph(card.analysis, kinds=kinds) == {"table": (0, 0), "svd": (16, 0), "plot": (32, 0),
-                                                         "svd_view": (32, 5)}  # grid units
+    assert layout_graph(card.analysis, kinds=kinds) == {"table": (0, 0), "svd": (12, 0), "plot": (24, 0),
+                                                         "svd_view": (24, 5)}  # grid units
     GraphDialog.show_for(card)
     dialog = GraphDialog._open[id(card)]
     assert len([i for i in dialog.scene.items() if i.__class__.__name__ == "Box"]) == 4

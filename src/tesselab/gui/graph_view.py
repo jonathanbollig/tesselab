@@ -43,8 +43,11 @@ from tesselab.gui import theme
 from tesselab.gui.widgets import message_box
 from tesselab.signature import bindings
 
-NODE_W, HEADER_H, ROW_H = 12 * GRID, 2 * GRID, GRID  # NODE_W: the narrowest box (boxes grow to fit their text)
-MAX_W = 26 * GRID  # the widest box
+NODE_W, HEADER_H, PORT_H, ROW_H = 8 * GRID, 30, 30, GRID  # NODE_W: the narrowest box (boxes grow to fit their text)
+MAX_W = 12 * GRID  # the widest box (longer names, files and rows are cut with "…", the tool tip has them whole)
+ROW_MAX = 140  # the most a file or variable row asks of a box's width
+TITLE_MAX = 115  # the most a title asks of a box's width (a longer one is cut with "…")
+TIMING_W = 40  # room kept at the header's right for the time ("123 ms")
 TIP_DELAY = 350  # ms the mouse rests before a tool tip shows (Qt's own wait is about twice that)
 READABLE = 0.85  # the smallest zoom when the window opens: the boxes' text can be read
 DIM = 0.3  # opacity of what does not accept the dragged data
@@ -114,7 +117,7 @@ def place(analysis, heights, kinds=None, widths=None):
 def box_height(ports, rows):
     """A node box's height in pixels (a multiple of the grid): header, ports (the longer side), then the rows of
     bound parameters and files."""
-    height = HEADER_H + ROW_H * (ports + rows) + (6 if ports or rows else 0)
+    height = HEADER_H + PORT_H * ports + ROW_H * rows + (6 if ports or rows else 0)
     return math.ceil(height / GRID) * GRID
 
 
@@ -131,22 +134,21 @@ def text_width(text, size=None, bold=False) -> float:
 
 
 def box_width(title, inputs, outputs, dims, bound, files) -> int:
-    """A box's width in pixels (a multiple of the grid, NODE_W to MAX_W): room for its title and, on every row, the
-    input's name and dimensions on the left and the output's on the right, without cutting them."""
-    need = text_width(title, bold=True) + 33
+    """A box's width in pixels (a multiple of the grid, NODE_W to MAX_W): room for its title and its time, and, on
+    every row, the input's name and size on the left and the output's on the right (the size stands under the name).
+    Files and variable rows ask for little: they are cut with "…" (the tool tip has them whole)."""
+    need = min(text_width(title, bold=True), TITLE_MAX) + 33 + TIMING_W
     for i in range(max(len(inputs), len(outputs))):
         left = right = 0.0
         if i < len(inputs):
-            extra = dims.get(("in", inputs[i]), "")
-            left = 9 + text_width(inputs[i], 8) + (3 + text_width(extra, 7.5) if extra else 0)
+            left = 9 + max(text_width(inputs[i], 8), text_width(dims.get(("in", inputs[i]), ""), 7))
         if i < len(outputs):
-            extra = dims.get(("out", outputs[i]), "")
-            right = 9 + text_width(outputs[i], 8) + (3 + text_width(extra, 7.5) if extra else 0)
-        need = max(need, left + right + 16)
+            right = 9 + max(text_width(outputs[i], 8), text_width(dims.get(("out", outputs[i]), ""), 7))
+        need = max(need, left + right + 24)
     for _, label, var in bound:
-        need = max(need, 20 + text_width(f"{label} ← {var}", 8))
+        need = max(need, min(ROW_MAX, 20 + text_width(f"{label} ← {var}", 8)))
     for _, text, _, _, _ in files:
-        need = max(need, 34 + text_width(text, 8))
+        need = max(need, min(ROW_MAX, 34 + text_width(text, 8)))
     return int(min(MAX_W, max(NODE_W, math.ceil(need / GRID) * GRID)))
 
 
@@ -214,6 +216,47 @@ def var_colors(variables) -> dict:
     return {var: palette[i % len(palette)] for i, var in enumerate(variables)}
 
 
+TIP_W = 330  # px: the width of a tool tip's text
+
+
+def _esc(text) -> str:
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def tip_html(title, tag="", sub="", body="", sections=(), hint="", warning="") -> str:
+    """The rich text of a tool tip: the title large with a muted tag after it, a muted line under it, the description,
+    then sections (heading, [(name, detail)]) as small tables, a warning in the error color, a hint in italics. Text
+    is escaped, except body, which may carry markup. One look for every tip of the graph window."""
+    t = theme.current()
+    muted, ink2, accent, line = t["muted"], t["ink2"], t["accent"], t["border"]
+    rows = [f"<tr><td><span style='font-size:12pt; font-weight:600; color:{t['ink']}'>{_esc(title)}</span>"
+            + (f" &nbsp;<span style='color:{accent}; font-size:9pt'>{_esc(tag)}</span>" if tag else "") + "</td></tr>"]
+    if sub:
+        rows.append(f"<tr><td style='color:{muted}; font-size:9pt'>{sub}</td></tr>")
+    if body:
+        rows.append(f"<tr><td style='padding-top:6px; color:{t['ink']}'>{body}</td></tr>")
+    if warning:
+        rows.append(f"<tr><td style='padding-top:6px; color:{t['roles']['error']}'><b>{_esc(warning)}</b></td></tr>")
+    for heading, items in sections:
+        cells = "".join(f"<tr><td style='padding-right:12px; color:{t['ink']}'><b>{_esc(n)}</b></td>"
+                        f"<td style='color:{ink2}'>{d}</td></tr>" for n, d in items)
+        rows.append(f"<tr><td style='padding-top:8px'><span style='color:{muted}; font-size:8pt; font-weight:600; "
+                    f"letter-spacing:1px'>{_esc(heading.upper())}</span>"
+                    f"<table cellspacing=0 cellpadding=1 style='margin-top:2px'>{cells}</table></td></tr>")
+    if hint:
+        rows.append(f"<tr><td style='padding-top:8px; color:{muted}; font-size:9pt'><i>{_esc(hint)}</i></td></tr>")
+    return f"<table width={TIP_W} cellspacing=0 cellpadding=0 style='border:0'>{''.join(rows)}</table>"
+
+
+def dims_detail(variable, sizes=None) -> str:
+    """A variable's dimensions with their sizes as tool tip text: "time 29 × wavelength 161 · mOD"."""
+    sizes = sizes or {}
+    parts = [f"{d} {sizes[d]}" if d in sizes else f"{d}" for d in map(str, variable.dims)]
+    unit = getattr(variable, "attrs", {}).get("units") or getattr(variable, "units", None)
+    return _esc(" × ".join(parts) if parts else "single value") + (f" <span style='color:{theme.current()['muted']}'>· "
+                                                                   f"{_esc(unit)}</span>" if unit else "")
+
+
 def file_rows(engine, analysis, name, cls) -> list:
     """[(label, text, tooltip, exists, folder)] of the files and folders a node reads: its path parameters that have a
     value."""
@@ -229,12 +272,17 @@ def file_rows(engine, analysis, name, cls) -> list:
         paths = [values[p.name]] if isinstance(p, P.Path) else list(values[p.name])
         exists = all(os.path.isdir(f) if folder else os.path.isfile(f) for f in paths) and bool(paths)
         text = os.path.basename(paths[0].rstrip("/\\")) if len(paths) == 1 else f"{len(paths)} files"
-        tip = (f"<b>{p.label}</b>: reads " + "<br>".join(paths[:12]) + ("<br>…" if len(paths) > 12 else "")
-               + ("" if exists else "<br><b>Not found.</b>"))
+        # (a zero-width space after each /: a long path may break there)
+        listed = [_esc(f).replace("/", "/\u200b") for f in paths[:12]] + (["…"] if len(paths) > 12 else [])
+        sections = [("folder" if folder else "file" if len(paths) == 1 else "files",
+                     [("", "<br>".join(listed))])]
+        hint = ""
         if folder and exists:  # what is inside: the node may read any of it (a change to any file runs it again)
             inside = sorted(f for f in os.listdir(paths[0]) if not f.startswith("."))
-            tip += (f"<br>with {len(inside)} files: " + ", ".join(inside[:20]) + (", …" if len(inside) > 20 else "")
-                    + "<br><i>A change to any of them runs the node again.</i>")
+            names = ", ".join(inside[:20]) + (", …" if len(inside) > 20 else "")
+            sections.append((f"inside: {len(inside)} files", [("", _esc(names))]))
+            hint = "A change to any of them runs the node again."
+        tip = tip_html(p.label, tag="reads", warning="" if exists else "Not found.", sections=sections, hint=hint)
         rows.append((p.label, text, tip, exists, folder))
     return rows
 
@@ -327,11 +375,11 @@ def _status_color(level):
 
 # --- items ---------------------------------------------------------------------------------------------------------
 class Box(QtWidgets.QGraphicsPathItem):
-    """A node (name set; movable) or a linked analysis (name None, dashed, fixed): status dot and title, a subtitle,
-    input ports on the left edge, output ports on the right, then a row per parameter bound to a variable (in the
-    variable's color) and per file the node reads."""
+    """A node (name set; movable) or a linked analysis (name None, dashed, fixed): status dot, title and the time at
+    the right, input ports on the left edge and output ports on the right (each name with its size under it), then a
+    row per parameter bound to a variable (in the variable's color) and per file the node reads."""
 
-    def __init__(self, editor, name, title, subtitle, level, inputs=(), outputs=(), bound=(), dashed=False,
+    def __init__(self, editor, name, title, timing, level, inputs=(), outputs=(), bound=(), dashed=False,
                  tooltips=None, connected=(), optional=(), files=(), colors=None, dims=None, kind="compute",
                  off=False, width=NODE_W):
         t = theme.current()
@@ -361,15 +409,15 @@ class Box(QtWidgets.QGraphicsPathItem):
             self.dot.setPen(QtGui.QPen(Qt.PenStyle.NoPen))
             self.dot.setBrush(QtGui.QColor(_status_color(level)))
             x = 25
-        self.title = _text(self, title, x, 5, t["ink"], bold=True, width=width - x - 8)
-        self.subtitle = _text(self, subtitle, 12, 22, t["ink2"], size=8, width=width - 20)
+        self.title = _text(self, title, x, 6, t["ink"], bold=True, width=width - x - 10 - TIMING_W)
+        self.timing = _text(self, "", 0, 9, t["muted"], size=7.5)
+        self._place_timing(timing)
         port_pen = QtGui.QPen(QtGui.QColor(t["plot_axis"]), 1.2)
         self.input_items, self.output_items, self.param_items = {}, {}, {}
-        # what each row's output needs on the right: the input's side gets the rest
-        right = [9 + text_width(o, 8) + (3 + text_width(dims[("out", o)], 7.5) if dims.get(("out", o)) else 0)
-                 for o in self.outputs]
+        # what each row's output needs on the right (its name or its size, whichever is wider): the input gets the rest
+        right = [9 + max(text_width(o, 8), text_width(dims.get(("out", o), ""), 7)) for o in self.outputs]
         for i, port in enumerate(self.inputs):
-            y = HEADER_H + i * ROW_H + ROW_H / 2
+            y = HEADER_H + i * PORT_H + 9
             circle = QtWidgets.QGraphicsEllipseItem(-4, y - 4, 8, 8, self)
             # filled when connected; open: dashed if optional, red if the node needs it
             color = t["ink2"]
@@ -391,11 +439,10 @@ class Box(QtWidgets.QGraphicsPathItem):
             room = width - 16 - (right[i] if i < len(right) else 0)
             label = _text(self, port, 9, y - 8, color, size=8, width=room - 9)
             label.setToolTip(circle.toolTip())
-            self._dims_after(label, dims.get(("in", port)), 9 + label.boundingRect().width() + 3, y - 8,
-                             room - 8 - label.boundingRect().width())  # (+4: the measured widths round)
+            self._dims_under(label, dims.get(("in", port)), 9, y + 5, room - 9, right=False)
             self.input_items[port] = (circle, label)
         for i, port in enumerate(self.outputs):
-            y = HEADER_H + i * ROW_H + ROW_H / 2
+            y = HEADER_H + i * PORT_H + 9
             circle = QtWidgets.QGraphicsEllipseItem(width - 4, y - 4, 8, 8, self)
             circle.setBrush(QtGui.QColor(t["plot_axis"]) if ("out", port) in connected else self.brush())
             circle.setPen(port_pen)
@@ -404,12 +451,9 @@ class Box(QtWidgets.QGraphicsPathItem):
             label = _text(self, port, 0, y - 8, t["ink2"], size=8, width=width - 30)
             label.setPos(width - 9 - label.boundingRect().width(), y - 8)
             label.setToolTip(circle.toolTip())
-            extra = self._dims_after(label, dims.get(("out", port)), 0, y - 8,
-                                     right[i] - 8 - label.boundingRect().width())
-            if extra is not None:
-                extra.setPos(label.pos().x() - extra.boundingRect().width() - 3, y - 8)
+            self._dims_under(label, dims.get(("out", port)), width - 9, y + 5, width - 30, right=True)
             self.output_items[port] = (circle, label)
-        row_y = HEADER_H + rows * ROW_H + ROW_H / 2 + (3 if rows else 0)
+        row_y = HEADER_H + rows * PORT_H + ROW_H / 2 + (3 if rows else 0)
         for i, (param, label_text, var) in enumerate(self.bound):
             y = row_y + i * ROW_H
             color = colors.get(var, t["accent"])
@@ -417,8 +461,8 @@ class Box(QtWidgets.QGraphicsPathItem):
             mark.setBrush(QtGui.QColor(color))
             mark.setPen(QtGui.QPen(Qt.PenStyle.NoPen))
             label = _text(self, f"{label_text} ← {var}", 10, y - 8, color, size=8, width=width - 20)
-            mark.setToolTip(f"{label_text} follows the analysis variable {var!r} (the table at the top right). "
-                            f"Right-click the node to unbind.")
+            mark.setToolTip(tip_html(label_text, tag="follows a variable", sub=var, hint="The variable is in the table "
+                                     "at the top right. Right-click the node to unbind."))
             label.setToolTip(mark.toolTip())
             self.param_items[param] = (mark, label, y, var)
         self.file_items = []
@@ -433,13 +477,19 @@ class Box(QtWidgets.QGraphicsPathItem):
             label.setToolTip(tip)
             self.file_items.append((symbol, label))
 
-    def _dims_after(self, label, text, x, y, room):
-        """A port's dimensions in muted text next to its name, or None when there is no room."""
+    def _dims_under(self, label, text, x, y, room, right):
+        """A port's size in muted text under its name, starting at x (ending at x when right), cut to fit room."""
         if not text or room < 14:
             return None
-        item = _text(self, text, x, y, theme.current()["muted"], size=7.5, width=room)
+        item = _text(self, text, x, y, theme.current()["muted"], size=7, width=room)
+        if right:
+            item.setPos(x - item.boundingRect().width(), y)
         item.setToolTip(label.toolTip())
         return item
+
+    def _place_timing(self, text):
+        self.timing.setText(text)
+        self.timing.setPos(self.width - 10 - self.timing.boundingRect().width(), 9)
 
     def paint(self, painter, option, widget=None):
         option = QtWidgets.QStyleOptionGraphicsItem(option)  # no dotted selection frame: the border shows it
@@ -453,12 +503,10 @@ class Box(QtWidgets.QGraphicsPathItem):
             pen.setStyle(Qt.PenStyle.DashLine)
         self.setPen(pen)
 
-    def set_status(self, level, subtitle):
+    def set_status(self, level, timing):
         if self.dot is not None:
             self.dot.setBrush(QtGui.QColor(_status_color(level)))
-        font = self.subtitle.font()
-        self.subtitle.setText(QtGui.QFontMetrics(font).elidedText(subtitle, Qt.TextElideMode.ElideRight,
-                                                                  self.width - 20))
+        self._place_timing(timing)
 
     def highlight_var(self, var):
         """The rows of parameters bound to var in bold with a larger diamond (the variable is selected), the others
@@ -476,7 +524,7 @@ class Box(QtWidgets.QGraphicsPathItem):
             return self.mapToScene(QtCore.QPointF(0, self.param_items[name][2]))
         ports = self.inputs if kind == "in" else self.outputs
         x = 0 if kind in ("in", "param") else self.width
-        y = HEADER_H + ports.index(name) * ROW_H + ROW_H / 2 if name in ports else self.height / 2
+        y = HEADER_H + ports.index(name) * PORT_H + 9 if name in ports else self.height / 2
         return self.mapToScene(QtCore.QPointF(x, y))
 
     def port_at(self, scene_pos, kind, reach=10):
@@ -1199,16 +1247,17 @@ class GraphDialog(QtWidgets.QDialog):
             return "waiting"
         return result.level()
 
-    def _subtitle(self, name, result):
+    def _timing(self, name, result):
+        """The time a node took, shown at its header's right ("11 ms"), "off" for a view switched off."""
         if self.card.analysis.nodes.get(name, {}).get("off"):
-            return f"'{name}' · switched off"
-        return f"'{name}'" + (f" · {result.seconds * 1000:.0f} ms" if result and result.seconds else "")
+            return "off"
+        return f"{result.seconds * 1000:.0f} ms" if result and result.seconds else ""
 
     def update_status(self):
         results = self.card.runner.results(self.card.analysis)
         running = self.card.runner.is_running(self.card.analysis)
         for name, box in self.boxes.items():
-            box.set_status(self._level(name, results, running), self._subtitle(name, results.get(name)))
+            box.set_status(self._level(name, results, running), self._timing(name, results.get(name)))
         self.var_table.set_values({var: self.var_text(var) for var in self.card.analysis.vars})
         self.place_overlays()
         self._update_title()
@@ -1236,22 +1285,61 @@ class GraphDialog(QtWidgets.QDialog):
         self._message_timer.start()
 
     # --- drawing -----------------------------------------------------------------------------------------------
-    def _tooltips(self, name, cls, result):
+    def _input_sizes(self, name, input_name, results):
+        """{dimension: size} of the data an input receives (from its source's result), empty before there is one."""
+        sizes = {}
+        for source in sources_of(self.card.analysis.nodes[name].get("inputs", {}).get(input_name)):
+            upstream = results.get(source.instance) if not source.file else None
+            if upstream is not None and upstream.ok and source.output in upstream.outputs:
+                sizes = dict(upstream.outputs[source.output].sizes)
+        return sizes
+
+    def _tooltips(self, name, cls, results):
+        """{"node" | ("in", port) | ("out", port): rich text}: what each part of a box is, with the dimensions and sizes
+        of the data, where they come from, and what a click or drag does."""
         analysis = self.card.analysis
-        tips = {"node": f"<b>{cls.name}</b> ('{name}')<br>{cls.help}<br><i>Click to select (its settings appear on "
-                        f"the right), double-click to show it in the main window.</i>"}
+        result = results.get(name)
+        kind = {"reader": "reader", "view": "view"}.get(node_kind(cls), "compute node")
+        muted = theme.current()["muted"]
+        sub = f"<span style='font-family:monospace'>{_esc(name)}</span>"
+        if result is not None and result.seconds:
+            sub += f" · {result.seconds * 1000:.0f} ms"
+        warning = ""
+        if result is not None and getattr(result, "error", None):
+            warning = str(result.error).strip().splitlines()[-1][:200]
+        inputs, outputs = [], []
+        tips = {}
         for input_name, signature in cls.inputs.items():
             sources = sources_of(analysis.nodes[name].get("inputs", {}).get(input_name))
             source = ", ".join(self.card.source_text(s) for s in sources) or "not connected"
-            what = f"{signature.help}<br>" if getattr(signature, "help", "") else ""
-            tips[("in", input_name)] = (f"<b>{input_name}</b> ({'optional' if signature.optional else 'needed'}): "
-                                        f"{what}takes {signature_text(signature)}<br>from {source}<br><i>Drag to an "
-                                        f"output to connect; right-click for the choices.</i>")
+            sizes = self._input_sizes(name, input_name, results)
+            variables = [(k, dims_detail(v, sizes)) for k, v in signature.variables.items()]
+            state = "optional" if signature.optional else "needed"
+            size = dims_text(port_dims(signature=signature)[0], sizes)
+            inputs.append((input_name + (" (optional)" if signature.optional else ""),
+                           f"{_esc(size)} <span style='color:{muted}'>← {_esc(source)}</span>"))
+            tips[("in", input_name)] = tip_html(
+                input_name, tag=state, sub=f"from {_esc(source)}", body=_esc(getattr(signature, "help", "")),
+                sections=[("takes", variables)], hint="Drag to an output to connect; right-click for the choices.")
         for output in cls.output_names():
             dataset = result.outputs.get(output) if result is not None and result.ok else None
-            what = (", ".join(f"{k}({', '.join(map(str, v.dims))})" for k, v in list(dataset.data_vars.items())[:6])
-                    if dataset is not None else "no result yet")
-            tips[("out", output)] = f"<b>{output}</b>: {what}<br><i>Drag to an input to connect.</i>"
+            if dataset is not None:
+                variables = [(k, dims_detail(v, dataset.sizes)) for k, v in list(dataset.data_vars.items())[:10]]
+                more = len(dataset.data_vars) - 10
+                if more > 0:
+                    variables.append(("…", f"{more} more"))
+                outputs.append((output, _esc(shape_text(dataset))))
+            else:
+                variables = [("", f"<span style='color:{muted}'>no result yet</span>")]
+                outputs.append((output, f"<span style='color:{muted}'>no result yet</span>"))
+            tips[("out", output)] = tip_html(output, tag="output", sub=f"of {_esc(self._title(name))}",
+                                             sections=[("holds", variables)],
+                                             hint="Drag to an input to connect.")
+        sections = ([("inputs", inputs)] if inputs else []) + ([("outputs", outputs)] if outputs else [])
+        tips["node"] = tip_html(self._title(name), tag=kind, sub=sub, body=_esc(cls.help).replace("\n", "<br>"),
+                                warning=warning, sections=sections,
+                                hint="Click to select (settings appear on the right), double-click to show it in the "
+                                     "main window.")
         return tips
 
     def _dims(self, name, cls, result, results):
@@ -1262,12 +1350,7 @@ class GraphDialog(QtWidgets.QDialog):
             found[("out", output)] = shape_text(dataset) if dataset is not None else ""
         for input_name, signature in cls.inputs.items():
             dims, _ = port_dims(signature=signature)
-            sizes = {}
-            for source in sources_of(self.card.analysis.nodes[name].get("inputs", {}).get(input_name)):
-                upstream = results.get(source.instance) if not source.file else None
-                if upstream is not None and upstream.ok and source.output in upstream.outputs:
-                    sizes = dict(upstream.outputs[source.output].sizes)
-            found[("in", input_name)] = dims_text(dims, sizes)
+            found[("in", input_name)] = dims_text(dims, self._input_sizes(name, input_name, results))
         return found
 
     def redraw(self):
@@ -1293,7 +1376,7 @@ class GraphDialog(QtWidgets.QDialog):
                 optional = {k for k, signature in cls.inputs.items() if signature.optional}
                 dims = self._dims(name, cls, results.get(name), results)
                 labels = {p.name: p.label for p in cls.params}
-                tips = self._tooltips(name, cls, results.get(name))
+                tips = self._tooltips(name, cls, results)
                 files = file_rows(engine, analysis, name, cls)
             except Exception as error:
                 inputs, outputs, labels, optional, files = list(entry.get("inputs", {})), [], {}, set(), []
@@ -1314,7 +1397,7 @@ class GraphDialog(QtWidgets.QDialog):
                     if not source.file:
                         connected.setdefault(source.instance, set()).add(("out", source.output))
         for name, (title, inputs, outputs, rows, tips, optional, files, dims) in specs.items():
-            box = Box(self, name, title, self._subtitle(name, results.get(name)),
+            box = Box(self, name, title, self._timing(name, results.get(name)),
                       self._level(name, results, running), inputs, outputs, rows, tooltips=tips,
                       connected=connected.get(name, ()), optional=optional, files=files, colors=colors, dims=dims,
                       kind=kinds.get(name, "compute"), off=bool(analysis.nodes[name].get("off")), width=widths[name])
@@ -1332,9 +1415,12 @@ class GraphDialog(QtWidgets.QDialog):
         stacked = {}
         left = min((x for x, _ in positions.values()), default=0) - NODE_W // GRID - 3  # left of every node
         for key, (target, outputs) in list(self.link_boxes.items()):
-            box = Box(self, None, os.path.splitext(os.path.basename(key[0]))[0], f"another analysis: {key[1]}", False,
-                      (), outputs, dashed=True, tooltips={"node": f"{key[0]}: a live link to another analysis. "
-                                                                  f"Double-click to open it."},
+            stem = os.path.splitext(os.path.basename(key[0]))[0]
+            box = Box(self, None, f"{stem}", "", False, (), outputs, dashed=True,
+                      tooltips={"node": tip_html(stem, tag="another analysis", sub=_esc(key[0]).replace("/", "/\u200b"),
+                                                 body=f"A live link: the outputs of <b>{_esc(key[1])}</b> feed this "
+                                                      f"graph.",
+                                                 hint="Double-click to open it.")},
                       connected={("out", o) for o in outputs})
             y = positions.get(target, (0, 0))[1]
             while any(abs(y - other) < box.height // GRID + 1 for other in stacked.values()):
@@ -1353,8 +1439,10 @@ class GraphDialog(QtWidgets.QDialog):
                         continue
                     wire = Wire(start, source.output, self.boxes[name], "in", input_name, (name, input_name, source),
                                 "link" if source.file else "data")
-                    wire.setToolTip(f"{self.card.source_text(source)} → {self._title(name)} › {input_name}<br>"
-                                    f"<i>Right-click to remove; drag its end off the input to move it.</i>")
+                    wire.setToolTip(tip_html(f"{input_name}", tag="connection",
+                                             sub=f"{_esc(self.card.source_text(source))} → "
+                                                 f"{_esc(self._title(name))} › {_esc(input_name)}",
+                                             hint="Right-click to remove; drag its end off the input to move it."))
                     wire.add_to(self.scene)
                     self.wires.append(wire)
         bound = bound_params(analysis)
@@ -1425,8 +1513,9 @@ class GraphDialog(QtWidgets.QDialog):
 
     def _var_tooltip(self, var, targets):
         shown = ", ".join(f"{self._title(n)} › {k}" for n, k in targets) or "nothing yet"
-        return (f"<b>{var}</b>: an analysis variable; every parameter bound to it takes its value (one cursor moves "
-                f"all of them). Bound: {shown}.<br><i>Double-click to edit the value; drag the row onto a node to "
+        shown = _esc(shown)
+        return (f"<b>{_esc(var)}</b>: an analysis variable; every parameter bound to it takes its value (one cursor "
+                f"moves all of them). Bound: {shown}.<br><i>Double-click to edit the value; drag the row onto a node to "
                 f"bind a parameter; right-click for more.</i>")
 
     # --- selection, moving -------------------------------------------------------------------------------------
