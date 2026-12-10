@@ -605,6 +605,7 @@ class Window(QtWidgets.QMainWindow):
         self.runner.engine = self.engine
         self.explorer.set_project(project, self.registry)
         self.runner.warm(self.registry)
+        self.runner.drop_pending()  # late results of the old project's tasks must not reach the new engine
         recent = [root] + [p for p in self.recent_projects() if p != root]
         self.settings.setValue("recent_projects", recent[:10])
         self.setWindowTitle(f"Tesselab · {project.name}")

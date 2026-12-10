@@ -170,9 +170,10 @@ def set_trust(root, trusted: bool):
 
 
 def has_own_modules(root) -> bool:
-    folder = os.path.join(root, FOLDER, "modules")
-    return os.path.isdir(folder) and any(os.path.isfile(os.path.join(folder, n, "module.toml"))
-                                         for n in os.listdir(folder))
+    """Whether the project holds modules: the same folders the registry would load (a module.toml directly in
+    tesselab/modules/ counts too)."""
+    from tesselab.modules import module_folders
+    return bool(module_folders(os.path.join(root, FOLDER, "modules")))
 
 
 # --- data recognized by templates --------------------------------------------------------------------------------
