@@ -735,6 +735,21 @@ def test_heatmaps_with_missing_values_are_drawn(qapp):
         assert render_image(spec, 320, 200).width() == 320
 
 
+def test_a_long_line_is_drawn_in_its_plot(qapp):
+    """A trace longer than LONG_LINE (the power meter's readings) is a clipped, downsampled curve. pyqtgraph 0.14
+    failed while the scene took such a curve: it stayed outside the view box, in the widget's corner, and the error
+    stood in the plot as its note (2026-12-11)."""
+    from tesselab.gui.plots import LONG_LINE, PlotView
+    from tesselab.plotspec import Line, PlotSpec
+    n = LONG_LINE + 10
+    view = PlotView()
+    view.set_spec(PlotSpec(marks=[Line(np.arange(float(n)), np.ones(n), name="power")], legend="below"))
+    panel = view.panel()
+    (curve, box), = panel.drawn[0].items
+    assert panel.note.text == "" and curve in box.addedItems and curve.getViewBox() is box
+    assert [name for _, name in panel.drawn[0].legend] == ["power"]
+
+
 def test_a_rebuilt_plot_leaves_nothing_behind_in_its_scene(qapp):
     """The view box narrows (here: room on the right, as beside a partner's color bar) while the left axis stays,
     whose bounding rect (with the grid) includes the view box; then the plot is built anew. With Qt's BSP index the

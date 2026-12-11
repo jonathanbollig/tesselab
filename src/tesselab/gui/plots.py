@@ -521,12 +521,16 @@ class PanelView:
             pen = _pen(color, style.width, style.dash, style.alpha)
             if len(x) > LONG_LINE and not mark.step:
                 # long traces (power meter readings): min and max per pixel, only the visible part
-                curve = pg.PlotDataItem(x, y, pen=pen, connect="finite")
+                # Both options are set once the curve is in its view box: pyqtgraph 0.14 asks a clipped curve for its
+                # view while the scene takes it, before it has a parent, gets the widget instead of the view box
+                # and fails ("'PlotView' object has no attribute 'autoRangeEnabled'"): the curve stayed outside
+                # the plot, in the widget's top left corner.
+                curve = self.add(pg.PlotDataItem(x, y, pen=pen, connect="finite"), right)
                 curve.setDownsampling(auto=True, method="peak")
                 curve.setClipToView(True)
             else:
-                curve = pg.PlotCurveItem(x, y, pen=pen, connect="finite", stepMode="left" if mark.step else None)
-            self.add(curve, right)
+                curve = self.add(pg.PlotCurveItem(x, y, pen=pen, connect="finite",
+                                                  stepMode="left" if mark.step else None), right)
             if mark.name:
                 if isinstance(curve, pg.PlotCurveItem):
                     self._entry.tips.append((curve, mark.name))
