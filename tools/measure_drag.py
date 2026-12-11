@@ -31,8 +31,7 @@ if __name__ == "__main__":  # spawned workers import this file again
     session, node = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "view")
     app = QtWidgets.QApplication([])
     theme.apply(app, "light")
-    examples = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
-    window = Window(os.path.abspath(session), [examples])
+    window = Window(os.path.abspath(session), [])
     window.resize(1500, 950)
     window.show()
 

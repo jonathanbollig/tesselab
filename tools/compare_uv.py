@@ -14,7 +14,6 @@ import time
 import warnings
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
-EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
 
 
 def main(root):
@@ -26,7 +25,7 @@ def main(root):
     from tesselab.procedures import new_analysis
 
     warnings.filterwarnings("ignore")
-    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    registry = Registry(user=False, entry_points=False)
     engine = Engine(registry)  # only read: an analysis is made in memory, nothing is saved next to the data
     same = different = failed = 0
     start = time.time()

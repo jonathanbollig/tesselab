@@ -3,12 +3,12 @@
 
 > **No license yet.** The terms are still being clarified with my institute. Until a license is added, all rights are reserved: the code is public to read and to try out, not yet to reuse or redistribute.
 
-> **Install.** `pipx install tesselab` (or `uv tool install tesselab`, or `pip install tesselab`), then `tesselab desktop` puts it into the app menu (Linux). This is a pre-release; the transient absorption example is not part of the installed package: see "Try it". Straight from GitHub: `pipx install git+https://github.com/jonathanbollig/tesselab.git`.
+> **Install.** `pipx install tesselab` (or `uv tool install tesselab`, or `pip install tesselab`), then `tesselab desktop` puts it into the app menu (Linux). This is a pre-release. Straight from GitHub: `pipx install git+https://github.com/jonathanbollig/tesselab.git`.
 
 A desktop viewer for scientific data in which every analysis is a small graph of nodes that you can see, rewire and save. You choose a procedure (say, a transient absorption global analysis), open a folder of measurements and double-click an experiment: you get its plots and results, and then drag a cursor, change a parameter or rewire a node: only what depends on the change is computed again.
 
 ![Tesselab showing a transient absorption analysis in the dark theme](https://raw.githubusercontent.com/jonathanbollig/tesselab/main/docs/images/window_ta_dark.png)
-*A transient absorption analysis of synthetic sample data: a map with a crosshair, and the spectrum and the kinetic at the crosshair. Tesselab draws it; the nodes behind it come from a module.*
+*A transient absorption analysis of synthetic sample data: a map with a crosshair, and the spectrum and the kinetic at the crosshair, with the fitted lifetimes in the header. Tesselab draws it; the nodes behind it come from a module.*
 ## The idea in one picture
 ![Modules supply nodes and procedures; a procedure turns an experiment into an analysis, a small graph of nodes; Tesselab runs it and shows one card per analysis in a tab of its window](https://raw.githubusercontent.com/jonathanbollig/tesselab/main/docs/images/big-picture.svg)
 - **Data stays data.** You point Tesselab at the folders of your measurements. It only reads your files; when you save an analysis, it writes one small file next to the data (`<procedure>.tesselab.json`), as a notebook entry beside the measurement.
@@ -65,22 +65,22 @@ You can change the steps here: drag a wire from an output to an input, drop it o
 |---|---|
 | `table` (built in) | A CSV table of series. |
 | `chemometrics` (built in) | SVD and MCR-ALS of any matrix. |
-| `transient_absorption` (example) | Pump-probe ΔA matrices: corrections (background, chirp, time zero), a map with spectrum and kinetic at a crosshair, a global fit with exponentials. Comes with a synthetic sample. |
+| `transient_absorption` (built in) | Pump-probe ΔA measurements (HARPIA `.dat`, Surface Xplorer `.ufs` and `.csv`, text matrices): corrections as a list of steps (background, solvent, chirp, time zero, crops, binning, …) that can be proposed automatically, a map with spectrum and kinetic at a crosshair, SVD and lifetime density, an automatic analysis that chooses the number of lifetimes and reports its checks as traffic lights, a global fit of your own model, a target model from a written mechanism, and a cross-check with KiMoPack where that is installed. The numerics are a copy of the engine of TA Workbench by Arijit Mukherjee, so the numbers are the same as in that program. Its procedure is "Transient absorption". Comes with a synthetic sample. |
 | `uv_photochemistry` (built in) | Quantum yields of stepwise UV irradiation from UV-Vis spectra and power meter traces. It carries a copy of the five files it needs from the author's own analysis package `kufner_uv_analysis` (private), so it runs on its own; the author checks its numbers against the original, bit for bit. Its procedure is "kufner quantum yield". Comes with the sample of one experiment. |
 
 ![The graph of the transient absorption analysis](https://raw.githubusercontent.com/jonathanbollig/tesselab/main/docs/images/graph_ta_dark.png)
-*The graph of the transient absorption analysis: a reader, corrections, a global fit and an SVD, and four views. Three variables tie nodes together: the wavelength (explorer and fit view), the chirp onsets (corrections and map) and the fit range (fit and fit view).*
+*The graph of the transient absorption analysis: two readers (the measurement and an optional solvent scan), the corrections, the automatic analysis, a global fit and a target model that start from it, and the views. Variables tie nodes together: the wavelength and the delay of the crosshair, the pump wavelength, and the chirp onsets picked in the Chirp view and used by the corrections.*
 ## Try it
-Python 3.11 or newer. The transient absorption example and its sample data are in this repository, so start from a clone:
+Python 3.11 or newer. The sample data are in this repository, so start from a clone:
 ```
 git clone https://github.com/jonathanbollig/tesselab.git
 cd tesselab
 pip install -e .          # or: uv sync, then put uv run before each tesselab command
 mkdir demo
-cp -r examples/modules/transient_absorption/sample/ta_run demo/
-tesselab --modules examples/modules demo
+cp src/tesselab/builtin_modules/transient_absorption/sample/ta_matrix.csv demo/
+tesselab demo
 ```
-In the popup choose "TA global analysis". The explorer lists `ta_run` under it; double-click it: the procedure makes the analysis, and Ctrl+S saves it as `demo/ta_run/global-analysis.tesselab.json`. Drag the crosshair, open the graph with the graph button in the card header (Ctrl+G), change a parameter, press Ctrl+Z. Right-click anything for its menu.
+In the popup choose "Transient absorption". The explorer lists `ta_matrix.csv` under it; double-click it: the procedure makes the analysis, and Ctrl+S saves it as `demo/ta_matrix.csv.ta-analysis.tesselab.json`. Drag the crosshair, then press Run on "Automatic analysis" under Details (it takes about half a minute): the lifetimes appear in the header and the report in the automatic analysis's section. Open the graph with the graph button in the card header (Ctrl+G), change a parameter, press Ctrl+Z. Right-click anything for its menu.
 
 | Command | What |
 |---|---|

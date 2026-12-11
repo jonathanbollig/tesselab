@@ -1,5 +1,5 @@
 """TA module scenarios: the Steps editor (add every kind, toggle, move, remove, odd values in step fields), picks
-inside and outside the data, crosshair moves, the global fit and MCR on their buttons with real workers, removing
+inside and outside the data, crosshair moves, the automatic analysis and MCR on their buttons with real workers, removing
 a node and undo, a missing file, the graph window."""
 import os
 import shutil
@@ -15,10 +15,10 @@ if __name__ == "__main__":
 
     root = sys.argv[1]
     shutil.rmtree(root, ignore_errors=True)
-    shutil.copytree(REPO + "/examples/modules/transient_absorption/sample", os.path.join(root, "sample"))
-    registry = Registry(extra=[REPO + "/examples/modules"], user=False, entry_points=False)
-    analysis = new_analysis(registry, "org.tesselab.transient-absorption/global-analysis",
-                            os.path.join(root, "sample", "ta_run"))
+    shutil.copytree(REPO + "/src/tesselab/builtin_modules/transient_absorption/sample", os.path.join(root, "sample"))
+    registry = Registry(user=False, entry_points=False)
+    analysis = new_analysis(registry, "org.tesselab.transient-absorption/ta-analysis",
+                            os.path.join(root, "sample", "ta_matrix.csv"))
     analysis.save()
     app, window = setup(root)
     card = window.open_analysis(analysis.path)
@@ -86,16 +86,16 @@ if __name__ == "__main__":
     settle(app, 0.5)
     check(card.analysis.content() == start, "T1 undo to start")
     # T2: picks (Ctrl+click) inside and outside the data, then removed (Ctrl+right-click)
-    card.set_open("map", True)  # the corrected map (a view): its picks set the variable Corrections uses
+    card.set_open("chirp", True)  # the Chirp view: its picks set the variable Corrections uses
     settle(app, 0.2)
-    group = card.groups["map"]
+    group = card.groups["chirp"]
     import numpy as np
     for x, y in [(1e-13, 500e-9), (2e-12, 450e-9), (-1, 1), (1e3, 1e3), (0.0, 0.0), (5e-13, 600e-9)]:
         group._pick("chirp_onsets", x, y, True)
         settle(app, 0.05)
     report("after picks")
     for x, y in [(1e-13, 500e-9), (1e3, 1e3), (7, 7)]:
-        card.groups["map"]._pick("chirp_onsets", x, y, False)
+        card.groups["chirp"]._pick("chirp_onsets", x, y, False)
         settle(app, 0.05)
     report("after removing picks")
     # T3: the crosshair over and beyond the data
@@ -112,7 +112,7 @@ if __name__ == "__main__":
         settle(app, 0.02)
     lines[1].on_change(500e-9, True)
     report("after crosshair moves")
-    # T4: the global fit and an added MCR on their buttons, with real worker processes
+    # T4: the automatic analysis (half a minute) and an added MCR on their buttons, with real worker processes
     window.runner.inline = False
     window.engine.memory.clear()
     window.runner.request(card.analysis)
@@ -122,7 +122,7 @@ if __name__ == "__main__":
     mcr = [n for n in card.analysis.nodes if n.startswith("mcr")][0]
     for name in [n for n in card.analysis.nodes if card.groups[n].run_button is not None]:
         card.run_node(name)
-    settle(app, 30)
+    settle(app, 90)
     for name, r in window.runner.results(card.analysis).items():
         print(f"  T4 {name}: {r.status} {r.error or ''} {r.seconds * 1000:.0f} ms")
     check(not window.runner.is_running(card.analysis), f"T4 still running {window.runner.is_running(card.analysis)}")

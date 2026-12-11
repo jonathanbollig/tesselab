@@ -428,6 +428,8 @@ class Engine:
                     (missing if view else blocked).append(f"{input_name}: {source.ref()} does not exist.")
                     continue
                 upstream = results.get(self.source_key(analysis, source))
+                if signature.optional and upstream is not None and upstream.status == "waiting":
+                    continue  # an optional input from a node that waits for its Run button stays empty until then
                 if upstream is None or not upstream.ok:
                     (missing if view else blocked).append(
                         f"{input_name}: {source.ref()} has no result"

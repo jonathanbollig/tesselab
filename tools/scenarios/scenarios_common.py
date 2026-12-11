@@ -74,7 +74,7 @@ def setup(path, inline=True):
     theme.apply(app, "light")
     from tesselab.gui.window import Window
     Window.ask_to_save_view = False
-    window = Window(path, [REPO + "/examples/modules"])
+    window = Window(path, [])
     window.runner.inline = inline
     window.resize(1300, 900)
     window.show()
@@ -96,7 +96,7 @@ def two_experiments(folder):
     from tesselab.analysis import write_json
     from tesselab.modules import Registry
     from tesselab.procedures import analysis_path, find_experiments
-    registry = Registry(extra=[REPO + "/examples/modules"], user=False, entry_points=False)
+    registry = Registry(user=False, entry_points=False)
     procedure = registry.procedure(UV)
     found = find_experiments([folder], [procedure])[UV][:2]
     if len(found) < 2:

@@ -22,11 +22,10 @@ warnings.filterwarnings("ignore")
 for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):  # settings, trust and cache: never the user's
     os.environ[var] = tempfile.mkdtemp(prefix="tesselab-readme-")
 
-EXAMPLES = os.path.join(REPO, "examples", "modules")
 BUILTIN = os.path.join(REPO, "src", "tesselab", "builtin_modules")
 
 
-PROCEDURES = ["kufner.uv-photochemistry/quantum-yield", "org.tesselab.transient-absorption/global-analysis"]
+PROCEDURES = ["kufner.uv-photochemistry/quantum-yield", "org.tesselab.transient-absorption/ta-analysis"]
 
 
 def make_folder(root):
@@ -37,12 +36,12 @@ def make_folder(root):
     os.makedirs(os.path.join(root, "data"))
     shutil.copytree(os.path.join(BUILTIN, "uv_photochemistry", "sample", "uridine"),
                     os.path.join(root, "data", "uridine"))
-    shutil.copytree(os.path.join(EXAMPLES, "transient_absorption", "sample", "ta_run"),
-                    os.path.join(root, "data", "ta_run"))
-    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    os.makedirs(os.path.join(root, "ta"))  # (not in data/: a CSV file there makes the folder a UV experiment)
+    shutil.copy(os.path.join(BUILTIN, "transient_absorption", "sample", "ta_matrix.csv"), os.path.join(root, "ta"))
+    registry = Registry(user=False, entry_points=False)
     paths = []
-    for procedure, folder in zip(PROCEDURES, ("uridine", "ta_run")):
-        analysis = new_analysis(registry, procedure, os.path.join(root, "data", folder))
+    for procedure, experiment in zip(PROCEDURES, ("data/uridine", "ta/ta_matrix.csv")):
+        analysis = new_analysis(registry, procedure, os.path.join(root, experiment))
         analysis.save()
         paths.append(analysis.path)
     return paths
@@ -98,7 +97,7 @@ if __name__ == "__main__":
     paths = make_folder(root)
     app = QtWidgets.QApplication([])
     theme.apply(app, "light")
-    window = Window(None, [EXAMPLES], inline=True)
+    window = Window(None, [], inline=True)
     window.ask_to_save_view = False
     window.set_chosen(PROCEDURES)
     window.add_folder(root)
@@ -116,6 +115,8 @@ if __name__ == "__main__":
     settle(2)
     cards[1] = window.open_analysis(paths[1], window.new_tab())
     settle(2)
+    cards[1].run_node("automatic")  # the automatic analysis runs only when asked (about half a minute)
+    settle(3)
 
     def show_tab(index):
         window.tabs.setCurrentIndex(index)

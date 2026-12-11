@@ -31,8 +31,7 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     app = QtWidgets.QApplication([])
     theme.apply(app, "light")
-    examples = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
-    window = Window(path, [examples], inline=True)
+    window = Window(path, [], inline=True)
     window.resize(1100, 700)
     window.show()
 

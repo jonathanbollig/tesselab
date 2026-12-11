@@ -1,0 +1,67 @@
+[module]
+id = "org.tesselab.transient-absorption"
+name = "Transient absorption"
+version = "0.3.0"
+api = 1
+description = "Pump-probe ΔA data (HARPIA, Surface Xplorer, text matrices): corrections, automatic choice of a kinetic model with checks, global and target fits, computed by the engine of TA Workbench."
+authors = ["Arijit Mukherjee (TA Workbench engine)", "Tesselab"]
+requires = ["numpy", "xarray", "scipy"]
+
+[[nodes]]
+id = "ta-file"
+class = "nodes.py:TAFile"
+files = ["*.dat", "*.ufs", "*.csv", "*.txt", "*.tsv", "*.asc"]
+
+[[nodes]]
+id = "corrections"
+class = "nodes.py:Corrections"
+
+[[nodes]]
+id = "screening"
+class = "nodes.py:Screening"
+
+[[nodes]]
+id = "automatic-analysis"
+class = "nodes.py:AutomaticAnalysis"
+
+[[nodes]]
+id = "global-fit"
+class = "nodes.py:GlobalFit"
+
+[[nodes]]
+id = "target-model"
+class = "nodes.py:TargetModel"
+
+[[nodes]]
+id = "kimopack-fit"
+class = "nodes.py:KimopackFit"
+
+[[nodes]]
+id = "explorer"
+class = "nodes.py:Explorer"
+
+[[nodes]]
+id = "chirp-view"
+class = "nodes.py:ChirpView"
+
+[[nodes]]
+id = "fit-view"
+class = "nodes.py:FitView"
+
+[[nodes]]
+id = "svd-view"
+class = "nodes.py:ScreeningView"
+
+[[nodes]]
+id = "target-view"
+class = "nodes.py:TargetView"
+
+[[procedures]]
+id = "ta-analysis"
+name = "Transient absorption"
+file = "procedures/ta_analysis.json"
+help = "One TA measurement (a HARPIA .dat, a Surface Xplorer .ufs or .csv, or a text matrix of delays × wavelengths): corrections, automatic analysis with checks, global fit, target model."
+experiment = "file"
+recognize = { any = ["*.dat", "*.ufs", "*.csv", "*.txt", "*.tsv", "*.asc"] }
+detect = "nodes.py:detect"
+fill = "nodes.py:fill_template"

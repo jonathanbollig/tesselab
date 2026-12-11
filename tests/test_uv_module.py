@@ -12,7 +12,6 @@ from tesselab.engine import Engine
 from tesselab.modules import Registry
 from tesselab.procedures import find_experiments, new_analysis
 
-EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "modules")
 SAMPLE = os.path.join(os.path.dirname(os.path.dirname(kufner.__file__)), "sample")
 
 
@@ -38,7 +37,7 @@ def original(folder):
 
 
 def test_procedure_recognizes_and_reproduces_the_package(uv_project):
-    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    registry = Registry(user=False, entry_points=False)
     assert "kufner.uv-photochemistry" in registry.modules, registry.errors
     found = find_experiments([uv_project], registry.procedures().values())["kufner.uv-photochemistry/quantum-yield"]
     assert [os.path.basename(f) for f in found] == ["uridine"]
@@ -65,7 +64,7 @@ def test_procedure_recognizes_and_reproduces_the_package(uv_project):
 
 def test_changing_lambda_reruns_only_the_quantum_yield(uv_project):
     """λ is an analysis variable: the quantum yield runs again; the markers and φ0(λ) only redraw."""
-    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    registry = Registry(user=False, entry_points=False)
     engine = Engine(registry, os.path.join(uv_project, ".cache"))
     analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield",
                             os.path.join(uv_project, "uridine"))
@@ -82,7 +81,7 @@ def test_changing_lambda_reruns_only_the_quantum_yield(uv_project):
 def test_without_a_buffer_file_the_buffer_input_stays_empty(uv_project):
     """The buffer reader without a file gives nothing; the corrections run without a buffer (an optional input fed
     by nothing is left out, not an error)."""
-    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    registry = Registry(user=False, entry_points=False)
     engine = Engine(registry, os.path.join(uv_project, ".cache"))
     analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield",
                             os.path.join(uv_project, "uridine"))
@@ -112,11 +111,11 @@ def test_the_view_in_the_window(uv_project):
             app.processEvents()
             time.sleep(0.01)
 
-    registry = Registry(extra=[EXAMPLES], user=False, entry_points=False)
+    registry = Registry(user=False, entry_points=False)
     analysis = new_analysis(registry, "kufner.uv-photochemistry/quantum-yield",
                             os.path.join(uv_project, "uridine"))
     analysis.save()
-    window = Window(uv_project, [EXAMPLES], inline=True)
+    window = Window(uv_project, [], inline=True)
     window.resize(1400, 900)
     window.show()
     card = window.open_analysis(analysis.path)
