@@ -405,7 +405,7 @@ class ParamForm(QtWidgets.QWidget):
             field, label = self.fields[p.name], self.labels[p.name]
             if isinstance(value, dict) and set(value) == {"var"}:
                 self.bound[p.name] = value["var"]
-                text = f"{label_text(p)} → {value['var']}"
+                text = label_text(p)  # the variable's name was shown after an arrow: nearly always the same word
                 label.setToolTip(f"Bound to the analysis variable {value['var']!r}: changing it here changes every "
                                  f"parameter bound to it. Right-click to unbind.")
                 field.set_value(self.variables.get(value["var"], p.default_value()))

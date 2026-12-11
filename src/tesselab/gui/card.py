@@ -129,7 +129,7 @@ class NodeGroup(QtWidgets.QWidget):
             self.action_buttons[action.id] = button
         self.settings_button = QtWidgets.QPushButton("Settings", checkable=True)
         self.settings_button.toggled.connect(self._settings_toggled)
-        self.settings_button.setVisible(self.has_plots and bool(self.cls.params or self.cls.inputs))
+        self.settings_button.setVisible(self.has_plots and bool(self.cls.params))
         heading.addWidget(self.settings_button)
         more = QtWidgets.QToolButton(text="⋯", objectName="icon", autoRaise=True, toolTip="More")
         more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -152,7 +152,6 @@ class NodeGroup(QtWidgets.QWidget):
         self.settings_box.setVisible(False)
         layout.addWidget(self.settings_box)
         self.form = None
-        self.input_widgets = {}
         self.body = QtWidgets.QWidget()
         self.body_layout = QtWidgets.QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(0, 0, 0, 0)
@@ -233,12 +232,7 @@ class NodeGroup(QtWidgets.QWidget):
     # --- settings: inputs and parameters --------------------------------------------------------------------------
     def _make_settings(self):
         card = self.card
-        for input_name in self.cls.inputs:  # where the inputs come from: changed in the graph window
-            label = QtWidgets.QLabel(objectName="hint", wordWrap=True)
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            label.setToolTip("Connect inputs in the graph window (the graph button, Ctrl+G).")
-            self.input_widgets[input_name] = label
-            self.settings_layout.addWidget(label)
+        # where the inputs come from is not repeated here: the graph window shows it (the user, 2026-12-10)
         if self.cls.params:
             self.form = ParamForm([p for p in self.cls.params if not p.redraw or not self._in_plot_settings(p.name)],
                                   self.entry.get("params", {}), card.analysis.vars, card.base_folder,
@@ -251,15 +245,10 @@ class NodeGroup(QtWidgets.QWidget):
         return any(name in plot.settings for plot in self.cls.plots)
 
     def update_settings(self, only_if_changed=False):
-        """The parameter form and the input lines show the current values. only_if_changed: when results arrive
-        (nothing was edited): fields whose values are the same as shown last are left alone."""
+        """The parameter form shows the current values. only_if_changed: when results arrive (nothing was edited):
+        fields whose values are the same as shown last are left alone."""
         if self.form is not None:
             self.card.update_form(self.form, self.name, only_if_changed)
-        for input_name, label in self.input_widgets.items():
-            current = self.entry.get("inputs", {}).get(input_name)
-            sources = [Source.parse(s) for s in (current if isinstance(current, list) else [current])] if current else []
-            text = ", ".join(self.card.source_text(s) for s in sources) or "not connected"
-            label.setText(f"{input_name} ← {text}")
 
     # --- plots ------------------------------------------------------------------------------------------------------
     def _make_plots(self):
@@ -348,7 +337,7 @@ class NodeGroup(QtWidgets.QWidget):
                 self.messages.setStyleSheet("")
                 self.messages.setText("\n".join(m for _, m in messages))
             self.messages.setVisible(bool(messages))
-        if self.form is not None or self.input_widgets:
+        if self.form is not None:
             self.update_settings(only_if_changed=True)
         if self.is_open:  # not isVisible(): a group made a moment ago is shown only later (it stayed "Computing")
             self.draw()
@@ -361,7 +350,7 @@ class NodeGroup(QtWidgets.QWidget):
         """A new result is on its way (λ dragged, a field edited): the status dot says so, and the plots, messages and
         header stay as they are until it arrives, as in the old viewer. Building them anew for a note and again for the
         result made dragging λ crawl (about 20 plots built per step, 2026-11-24). The cursors follow the parameters."""
-        if self.form is not None or self.input_widgets:
+        if self.form is not None:
             self.update_settings(only_if_changed=True)
         if self.is_open and self.cls is not None and self.grid is not None:
             values, _ = self.card.engine.resolve_params(self.card.analysis, self.name)
@@ -959,7 +948,7 @@ class AnalysisCard(QtWidgets.QFrame):
         if recompute:
             self.changed.emit(self)
         for group in self.groups.values():
-            if group.form is not None or group.input_widgets:
+            if group.form is not None:
                 group.update_settings()
             if group.is_open and not recompute and redraw:
                 group.draw()  # e.g. a λ marker changed in another card of the same analysis
